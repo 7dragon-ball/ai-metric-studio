@@ -52,7 +52,7 @@ public class PlatformDatasourceService {
         datasource.setId(IDUtils.snowID());
         datasource.setName(StringUtils.defaultIfBlank(displayName, "platform-" + platformDsId));
         datasource.setType(calciteType);
-        datasource.setConfiguration(JsonUtil.toJSONString(platformBridge.buildStoredConfiguration(platformDsId)));
+        datasource.setConfiguration(JsonUtil.toJSONString(platformBridge.buildStoredConfiguration(platformDsId)).toString());
         long now = System.currentTimeMillis();
         datasource.setCreateTime(now);
         datasource.setUpdateTime(now);

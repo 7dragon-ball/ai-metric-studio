@@ -190,9 +190,9 @@ public class DuckDbMaterializer {
         }
         for (Object item : fields) {
             if (item instanceof Map<?, ?> field) {
-                String name = String.valueOf(field.getOrDefault("dataeaseName", field.get("name")));
+                String name = mapFieldValue(field, "dataeaseName", "name");
                 columnNames.add(sanitizeIdentifier(name));
-                columnTypes.add(mapType(String.valueOf(field.getOrDefault("deType", field.get("type")))));
+                columnTypes.add(mapType(mapFieldValue(field, "deType", "type")));
             } else {
                 try {
                     var getterName = item.getClass().getMethod("getDataeaseName");
@@ -248,12 +248,20 @@ public class DuckDbMaterializer {
         for (Object item : fields) {
             if (item instanceof Map<?, ?> field) {
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("name", field.getOrDefault("dataeaseName", field.get("name")));
-                row.put("data_type", String.valueOf(field.getOrDefault("deType", field.get("type"))));
-                row.put("description", field.get("name"));
+                row.put("name", mapFieldValue(field, "dataeaseName", "name"));
+                row.put("data_type", mapFieldValue(field, "deType", "type"));
+                row.put("description", String.valueOf(field.get("name")));
                 result.add(row);
             }
         }
         return result;
+    }
+
+    private static String mapFieldValue(Map<?, ?> field, String primaryKey, String fallbackKey) {
+        Object value = field.get(primaryKey);
+        if (value == null) {
+            value = field.get(fallbackKey);
+        }
+        return String.valueOf(value);
     }
 }

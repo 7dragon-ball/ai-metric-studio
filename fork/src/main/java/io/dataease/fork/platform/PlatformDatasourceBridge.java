@@ -92,7 +92,7 @@ public class PlatformDatasourceBridge {
             config.put("dataBase", config.get("schema"));
         }
 
-        ds.setConfiguration(JsonUtil.toJSONString(config));
+        ds.setConfiguration(JsonUtil.toJSONString(config).toString());
     }
 
     public Map<String, Object> buildStoredConfiguration(Long platformDsId) {

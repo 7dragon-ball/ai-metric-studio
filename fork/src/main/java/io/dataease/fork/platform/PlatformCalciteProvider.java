@@ -72,8 +72,10 @@ public class PlatformCalciteProvider extends CalciteProvider {
         List<TableField> fields = new ArrayList<>();
         for (Map<String, Object> column : columns) {
             TableField field = new TableField();
-            field.setFieldName(String.valueOf(column.get("name")));
-            field.setRemarks(String.valueOf(column.getOrDefault("description", column.get("name"))));
+            String columnName = String.valueOf(column.get("name"));
+            String description = String.valueOf(column.getOrDefault("description", columnName));
+            field.setOriginName(columnName);
+            field.setName(description);
             field.setFieldType(String.valueOf(column.getOrDefault("type", "VARCHAR")));
             Object primaryKey = column.get("primaryKey");
             field.setPrimaryKey(primaryKey instanceof Boolean b && b);
