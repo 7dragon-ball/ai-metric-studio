@@ -22,7 +22,6 @@ COPY sdk/extensions/extensions-view/pom.xml sdk/extensions/extensions-view/
 COPY sdk/extensions/extensions-datasource/pom.xml sdk/extensions/extensions-datasource/
 COPY sdk/extensions/extensions-datafilling/pom.xml sdk/extensions/extensions-datafilling/
 COPY core/pom.xml core/
-COPY core/core-frontend/pom.xml core/core-frontend/
 COPY core/core-backend/pom.xml core/core-backend/
 
 RUN mvn -s /root/.m2/settings.xml dependency:go-offline -pl core/core-backend -am -DskipTests -U || true
@@ -45,6 +44,7 @@ ENV JAVA_HOME=/opt/java/openjdk
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
 ENV MS_SERVER_PORT=8090
 ENV SPRING_PROFILES_ACTIVE=standalone,fork
+ENV SPRING_FLYWAY_ENABLED=false
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \

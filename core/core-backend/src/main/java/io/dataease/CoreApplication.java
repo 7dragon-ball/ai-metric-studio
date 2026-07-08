@@ -4,12 +4,13 @@ import io.dataease.fork.config.ForkAutoConfiguration;
 import io.dataease.listener.EhCacheStartListener;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration;
 import org.springframework.boot.autoconfigure.quartz.QuartzAutoConfiguration;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-@SpringBootApplication(exclude = {QuartzAutoConfiguration.class})
+@SpringBootApplication(exclude = {QuartzAutoConfiguration.class, FlywayAutoConfiguration.class})
 @EnableCaching
 @EnableScheduling
 @Import(ForkAutoConfiguration.class)

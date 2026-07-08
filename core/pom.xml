@@ -13,7 +13,7 @@
     <artifactId>core</artifactId>
 
     <modules>
-        <module>core-frontend</module>
+        <!-- core-frontend 仅作 Vue 源码参考，不参与 Maven 构建 -->
         <module>core-backend</module>
     </modules>
 

@@ -21,6 +21,8 @@
 
     <properties>
         <dataease.version>2.10.25</dataease.version>
+        <!-- AI Metric Studio：不构建 Vue 前端；DB 迁移由 simple-etl data-enhance-flyway 负责 -->
+        <skip.front.copy>true</skip.front.copy>
         <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <spring-cloud-alibaba.version>2023.0.1.0</spring-cloud-alibaba.version>

@@ -172,6 +172,7 @@
                                 <id>copy-front-2-back</id>
                                 <phase>generate-resources</phase>
                                 <configuration>
+                                    <skip>${skip.front.copy}</skip>
                                     <target>
                                         <copy todir="src/main/resources/static">
                                             <fileset dir="../core-frontend/dist">
@@ -230,6 +231,7 @@
                                 <id>copy-front-2-back</id>
                                 <phase>generate-resources</phase>
                                 <configuration>
+                                    <skip>${skip.front.copy}</skip>
                                     <target>
                                         <move todir="src/main/resources/static">
                                             <fileset dir="../core-frontend/dist">

@@ -12,6 +12,8 @@ spring:
     active: '@profiles.active@'
   application:
     name: core-backend
+  flyway:
+    enabled: false
   messages:
     encoding: UTF-8
   main:

@@ -14,12 +14,7 @@ spring:
   messages:
     basename: i18n/core
   flyway:
-    enabled: true
-    table: de_desktop_version
-    validate-on-migrate: false
-    locations: classpath:db/desktop
-    baseline-on-migrate: true
-    out-of-order: true
+    enabled: false
 
 server:
   address: 127.0.0.1
