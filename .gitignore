@@ -10,7 +10,7 @@
 # Mobile Tools for Java (J2ME)
 .mtj.tmp/
 
-# Package Files #
+# Package Files (drivers/ 例外见下方)
 *.jar
 *.war
 *.nar
@@ -18,6 +18,9 @@
 *.zip
 *.tar.gz
 *.rar
+!drivers/
+!drivers/*.jar
+
 .idea/
 target/
 .vscode/
@@ -29,26 +32,22 @@ dist/
 package-lock.json
 .DS_Store
 .stylelintcache
+
+# core-frontend 构建产物 / 依赖（源码在 core-frontend/src，需入库）
 core/core-frontend/release/
 plugins/vite-test
 core/core-frontend/.stylelintcache
-/core/core-backend/src/main/resources/static/
-/core/core-backend/src/test
 /core/core-frontend/node/
 /core/core-frontend/lib/
 /core/core-frontend/components.d.ts
 core/core-frontend/src/assets/fsSvg.js
 core/core-frontend/src/assets/fsSvg.html
+
+# core-backend 中由 frontend 构建拷贝的静态资源（非源码）
+/core/core-backend/src/main/resources/static/
+
+# Maven flatten 插件生成物
 .flattened-pom.xml
-/core/core-backend/
-/core/frontend/
-/core/mobile/
-/sdk/dataease-plugin-common/
-/sdk/dataease-plugin-datasource/
-/sdk/dataease-plugin-filter/
-/sdk/dataease-plugin-interface/
-/sdk/dataease-plugin-view/
-/extensions/
+
 .vite/
-/core/backend/
 /classpath:substitule.json
