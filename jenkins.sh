@@ -4,6 +4,18 @@ set -e
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "${SCRIPT_DIR}"
 
+# Jenkins 并行构建时 Console 常无 "Running on ..."，此处显式打印节点信息
+cat <<EOF
+=== 构建节点 ===
+  - NODE_NAME: ${NODE_NAME:-unknown}
+  - NODE_LABELS: ${NODE_LABELS:-unknown}
+  - HOSTNAME: $(hostname 2>/dev/null || echo unknown)
+  - WORKSPACE: ${WORKSPACE:-$(pwd)}
+  - JOB_NAME: ${JOB_NAME:-local}
+  - BUILD_NUMBER: ${BUILD_NUMBER:-local}
+  - 根分区: $(df -h / 2>/dev/null | tail -1 || echo '不可用')
+EOF
+
 # 统一构建参数（与 simple-etl jenkins.sh 同结构）
 export MS_DOCKER_REGISTRY="${MS_DOCKER_REGISTRY:-192.168.23.5:8083}"
 export MS_PROJECT_NAME="${MS_PROJECT_NAME:-ai-metric-studio}"
