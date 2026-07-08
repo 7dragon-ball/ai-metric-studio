@@ -27,10 +27,7 @@ cat <<EOF
   - 提交: ${GIT_COMMIT_SHORT}
 EOF
 
-echo "=== Maven package (core-backend + fork) ==="
-mvn -q clean package -pl core/core-backend -am -DskipTests
-
-echo "=== Docker build ==="
+echo "=== Docker build (Maven compile inside image, JDK 21) ==="
 docker build --platform "linux/${ARCH}" -t "${REGISTRY_IMAGE}" . || {
   echo "错误: Docker 镜像构建失败"
   exit 1
