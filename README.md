@@ -42,8 +42,8 @@
 
 ```bash
 git checkout feat/metric
-mvn clean package -pl core/core-backend -am -DskipTests   # 需 JDK 21
-./jenkins.sh
+mvn clean package -pl core/core-backend -am -DskipTests   # 本地开发，需 JDK 21
+./jenkins.sh                                              # CI：docker build（多阶段 Dockerfile）
 ```
 
 环境变量：`MS_DB_*`、`MS_PLATFORM_URL`、`MS_LICENSE_AGENT_URL`、`MS_DUCKDB_PATH`

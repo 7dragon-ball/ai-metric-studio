@@ -10,13 +10,25 @@ pipeline {
         timeout(time: 90, unit: 'MINUTES')
     }
 
+    parameters {
+        choice(
+            name: 'BUILD_ARCH',
+            choices: ['both', 'x86', 'arm'],
+            description: '选择构建架构'
+        )
+    }
+
     stages {
-        stage('Parallel Builds') {
+        stage('Parallel Build') {
             parallel {
                 stage('Build x86') {
-                    agent {
-                        label 'node_linux_x86'
+                    when {
+                        anyOf {
+                            expression { params.BUILD_ARCH == 'both' }
+                            expression { params.BUILD_ARCH == 'x86' }
+                        }
                     }
+                    agent { label 'node_linux_x86' }
                     steps {
                         script {
                             checkout scm
@@ -27,15 +39,19 @@ pipeline {
                     post {
                         failure {
                             echo 'x86 构建失败，请检查日志'
-//                             sendFailureNotification('x86')
+                            sendFailureNotification('x86')
                         }
                     }
                 }
 
                 stage('Build ARM') {
-                    agent {
-                        label 'node_linux_arm'
+                    when {
+                        anyOf {
+                            expression { params.BUILD_ARCH == 'both' }
+                            expression { params.BUILD_ARCH == 'arm' }
+                        }
                     }
+                    agent { label 'node_linux_arm' }
                     steps {
                         script {
                             checkout scm
@@ -46,7 +62,7 @@ pipeline {
                     post {
                         failure {
                             echo 'ARM 构建失败，请检查日志'
-//                             sendFailureNotification('arm')
+                            sendFailureNotification('arm')
                         }
                     }
                 }
