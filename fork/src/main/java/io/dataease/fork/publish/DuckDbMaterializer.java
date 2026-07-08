@@ -1,0 +1,259 @@
+package io.dataease.fork.publish;
+
+import io.dataease.fork.config.ForkProperties;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.stereotype.Component;
+
+@Component
+public class DuckDbMaterializer {
+
+    @FunctionalInterface
+    public interface PreviewPageSupplier {
+        Map<String, Object> fetch(int start, int count) throws Exception;
+    }
+
+    private final ForkProperties properties;
+
+    public DuckDbMaterializer(ForkProperties properties) {
+        this.properties = properties;
+    }
+
+    public long materializePaged(
+            String schema,
+            String tableName,
+            PreviewPageSupplier pageSupplier,
+            int pageSize,
+            int maxRows) throws Exception {
+        if (pageSize <= 0) {
+            throw new IllegalArgumentException("pageSize must be positive");
+        }
+        if (maxRows <= 0) {
+            throw new IllegalArgumentException("maxRows must be positive");
+        }
+
+        String stagingTable = tableName + "_ms_staging";
+        String jdbcUrl = jdbcUrl();
+        long totalRows = 0;
+        int offset = 0;
+        List<String> columnNames = new ArrayList<>();
+        List<String> columnTypes = new ArrayList<>();
+
+        try (Connection conn = DriverManager.getConnection(jdbcUrl)) {
+            conn.setAutoCommit(false);
+            Map<String, Object> page = pageSupplier.fetch(offset, pageSize);
+            extractColumns(resolveDataBlock(page), page, columnNames, columnTypes);
+            if (columnNames.isEmpty()) {
+                throw new IllegalStateException("物化失败：预览结果无字段");
+            }
+
+            prepareStagingTable(conn, schema, stagingTable, columnNames, columnTypes);
+            totalRows += insertRows(conn, schema, stagingTable, columnNames, extractRows(page));
+            offset += pageSize;
+
+            while (totalRows < maxRows) {
+                List<Map<String, Object>> rows = extractRows(page);
+                if (rows.size() < pageSize) {
+                    break;
+                }
+                page = pageSupplier.fetch(offset, pageSize);
+                rows = extractRows(page);
+                if (rows.isEmpty()) {
+                    break;
+                }
+                totalRows += insertRows(conn, schema, stagingTable, columnNames, rows);
+                offset += pageSize;
+            }
+
+            promoteStagingTable(conn, schema, tableName, stagingTable);
+            conn.commit();
+        }
+        return totalRows;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> resolveDataBlock(Map<String, Object> previewResult) {
+        if (previewResult.get("data") instanceof Map<?, ?> map) {
+            return (Map<String, Object>) map;
+        }
+        return previewResult;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> extractRows(Map<String, Object> previewResult) {
+        Map<String, Object> dataBlock = resolveDataBlock(previewResult);
+        List<Map<String, Object>> rowMaps = new ArrayList<>();
+        Object rawRows = dataBlock.get("data");
+        if (rawRows instanceof List<?> list) {
+            for (Object row : list) {
+                if (row instanceof Map<?, ?> rowMap) {
+                    rowMaps.add((Map<String, Object>) rowMap);
+                }
+            }
+        }
+        return rowMaps;
+    }
+
+    private void prepareStagingTable(
+            Connection conn, String schema, String stagingTable, List<String> columnNames, List<String> columnTypes)
+            throws Exception {
+        try (Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE SCHEMA IF NOT EXISTS \"" + schema + "\"");
+            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + stagingTable + "\"");
+            StringBuilder ddl = new StringBuilder("CREATE TABLE \"")
+                    .append(schema)
+                    .append("\".\"")
+                    .append(stagingTable)
+                    .append("\" (");
+            for (int i = 0; i < columnNames.size(); i++) {
+                if (i > 0) {
+                    ddl.append(", ");
+                }
+                ddl.append("\"").append(columnNames.get(i)).append("\" ").append(columnTypes.get(i));
+            }
+            ddl.append(')');
+            stmt.execute(ddl.toString());
+        }
+    }
+
+    private long insertRows(
+            Connection conn,
+            String schema,
+            String tableName,
+            List<String> columnNames,
+            List<Map<String, Object>> rowMaps) throws Exception {
+        if (rowMaps.isEmpty()) {
+            return 0L;
+        }
+
+        StringBuilder insert = new StringBuilder("INSERT INTO \"")
+                .append(schema)
+                .append("\".\"")
+                .append(tableName)
+                .append("\" (");
+        insert.append(columnNames.stream().map(c -> "\"" + c + "\"").reduce((a, b) -> a + ", " + b).orElse(""));
+        insert.append(") VALUES (");
+        insert.append(String.join(", ", columnNames.stream().map(c -> "?").toList()));
+        insert.append(')');
+
+        int batchSize = Math.max(1, properties.getMaterializeInsertBatchSize());
+        long inserted = 0;
+        try (PreparedStatement ps = conn.prepareStatement(insert.toString())) {
+            int pending = 0;
+            for (Map<String, Object> row : rowMaps) {
+                for (int i = 0; i < columnNames.size(); i++) {
+                    ps.setObject(i + 1, row.get(columnNames.get(i)));
+                }
+                ps.addBatch();
+                pending++;
+                if (pending >= batchSize) {
+                    ps.executeBatch();
+                    inserted += pending;
+                    pending = 0;
+                }
+            }
+            if (pending > 0) {
+                ps.executeBatch();
+                inserted += pending;
+            }
+        }
+        return inserted;
+    }
+
+    private void promoteStagingTable(Connection conn, String schema, String tableName, String stagingTable)
+            throws Exception {
+        try (Statement stmt = conn.createStatement()) {
+            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + tableName + "\"");
+            stmt.execute("ALTER TABLE \"" + schema + "\".\"" + stagingTable + "\" RENAME TO \"" + tableName + "\"");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void extractColumns(
+            Map<String, Object> dataBlock,
+            Map<String, Object> previewResult,
+            List<String> columnNames,
+            List<String> columnTypes) {
+        Object fieldsObj = dataBlock.get("fields");
+        if (fieldsObj == null) {
+            fieldsObj = previewResult.get("allFields");
+        }
+        if (!(fieldsObj instanceof List<?> fields)) {
+            return;
+        }
+        for (Object item : fields) {
+            if (item instanceof Map<?, ?> field) {
+                String name = String.valueOf(field.getOrDefault("dataeaseName", field.get("name")));
+                columnNames.add(sanitizeIdentifier(name));
+                columnTypes.add(mapType(String.valueOf(field.getOrDefault("deType", field.get("type")))));
+            } else {
+                try {
+                    var getterName = item.getClass().getMethod("getDataeaseName");
+                    var getterType = item.getClass().getMethod("getDeType");
+                    String name = String.valueOf(getterName.invoke(item));
+                    columnNames.add(sanitizeIdentifier(name));
+                    columnTypes.add(mapType(String.valueOf(getterType.invoke(item))));
+                } catch (ReflectiveOperationException ignored) {
+                    // skip unknown field type
+                }
+            }
+        }
+    }
+
+    public void dropTable(String schema, String tableName) throws Exception {
+        try (Connection conn = DriverManager.getConnection(jdbcUrl());
+                Statement stmt = conn.createStatement()) {
+            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + tableName + "\"");
+            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + tableName + "_ms_staging\"");
+        }
+    }
+
+    private String jdbcUrl() {
+        return "jdbc:duckdb:" + properties.getDuckdbPath();
+    }
+
+    private String sanitizeIdentifier(String name) {
+        String cleaned = StringUtils.defaultIfBlank(name, "col").replaceAll("[^a-zA-Z0-9_]", "_");
+        if (Character.isDigit(cleaned.charAt(0))) {
+            cleaned = "c_" + cleaned;
+        }
+        return cleaned;
+    }
+
+    private String mapType(String type) {
+        if (StringUtils.isBlank(type)) {
+            return "VARCHAR";
+        }
+        return switch (type.toLowerCase()) {
+            case "2", "3", "int", "integer", "long" -> "BIGINT";
+            case "4", "float", "double", "decimal", "numeric" -> "DOUBLE";
+            case "1", "date", "datetime", "timestamp" -> "TIMESTAMP";
+            default -> "VARCHAR";
+        };
+    }
+
+    public List<Map<String, Object>> toFieldPayload(Map<String, Object> previewData) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        Map<String, Object> dataBlock = resolveDataBlock(previewData);
+        if (!(dataBlock.get("fields") instanceof List<?> fields)) {
+            return result;
+        }
+        for (Object item : fields) {
+            if (item instanceof Map<?, ?> field) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("name", field.getOrDefault("dataeaseName", field.get("name")));
+                row.put("data_type", String.valueOf(field.getOrDefault("deType", field.get("type"))));
+                row.put("description", field.get("name"));
+                result.add(row);
+            }
+        }
+        return result;
+    }
+}

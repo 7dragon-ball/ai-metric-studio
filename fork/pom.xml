@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <parent>
+
+        <groupId>io.dataease</groupId>
+
+        <artifactId>dataease</artifactId>
+
+        <version>${dataease.version}</version>
+
+    </parent>
+
+    <modelVersion>4.0.0</modelVersion>
+
+
+
+    <artifactId>ai-metric-studio-fork</artifactId>
+
+    <name>ai-metric-studio-fork</name>
+
+    <description>AI Metric Studio platform customization (sources compiled via core-backend build-helper)</description>
+
+
+
+    <!--
+
+      fork/ 源码由 core/core-backend/pom.xml 的 build-helper-maven-plugin 编入 ai-metric-studio.jar，
+
+      避免 fork ↔ core-backend 循环依赖。本 pom 不参与 reactor；IDE 可单独 Add Maven Project 导入。
+
+    -->
+
+</project>
+
+

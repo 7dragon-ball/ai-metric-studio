@@ -28,6 +28,28 @@
 
 ------------------------------
 
+## AI Metric Studio（指标开发 Fork）
+
+| 项 | 值 |
+|----|-----|
+| **基线** | DataEase **`v2.10.25`** @ commit `3ca4445` |
+| **开发分支** | `feat/metric` |
+| **定制模块** | `fork/`（`io.dataease.fork.*`） |
+| **包名** | 保持 **`io.dataease`**，不重命名 |
+| **前端** | 平台 SPA `boundless/.../ai-metric-studio/`；本仓库 `core-frontend` **不构建、不部署** |
+| **镜像** | `192.168.23.5:8083/ai-metric-studio:{tag}` |
+| **打包** | CI 仅 build+push；`.bin` 由 Simple-ETL 统一打包 |
+
+```bash
+git checkout feat/metric
+mvn clean package -pl core/core-backend -am -DskipTests   # 需 JDK 21
+./jenkins.sh
+```
+
+环境变量：`MS_DB_*`、`MS_PLATFORM_URL`、`MS_LICENSE_AGENT_URL`、`MS_DUCKDB_PATH`
+
+------------------------------
+
 ## 什么是 DataEase？
 
 DataEase 是开源的 BI 工具，帮助用户快速分析数据并洞察业务趋势，从而实现业务的改进与优化。DataEase 支持丰富的数据源连接，能够通过拖拉拽方式快速制作图表，并可以方便的与他人分享。

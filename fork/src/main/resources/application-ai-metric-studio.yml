@@ -1,0 +1,42 @@
+spring:
+  application:
+    name: ai-metric-studio
+  main:
+    allow-bean-definition-overriding: true
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: jdbc:postgresql://${MS_DB_HOST:ai-pg}:${MS_DB_PORT:5432}/${MS_DB_NAME:ai_metric_studio}
+    username: ${MS_DB_USERNAME:postgres}
+    password: ${MS_DB_PASSWORD:}
+  flyway:
+    enabled: false
+
+mybatis-plus:
+  global-config:
+    db-config:
+      db-type: POSTGRE_SQL
+
+server:
+  port: ${MS_SERVER_PORT:8090}
+  servlet:
+    context-path: /api/ai-metric-studio
+
+ms:
+  platform:
+    url: ${MS_PLATFORM_URL:http://ai-platform:8080}
+  duckdb-path: ${MS_DUCKDB_PATH:/app/data/storage.duckdb}
+  inner-secret: ${MS_INNER_SECRET:}
+  materialize-page-size: ${MS_MATERIALIZE_PAGE_SIZE:10000}
+  materialize-max-rows: ${MS_MATERIALIZE_MAX_ROWS:1000000}
+  materialize-insert-batch-size: ${MS_MATERIALIZE_INSERT_BATCH_SIZE:2000}
+
+# 与 Simple-ETL 相同：license-agent + product=simple-etl
+license:
+  agent:
+    url: ${MS_LICENSE_AGENT_URL:http://172.17.0.1:8110}
+    product: simple-etl
+    cache-max-seconds: 43200
+
+logging:
+  level:
+    io.dataease.fork: INFO

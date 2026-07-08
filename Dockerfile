@@ -1,21 +1,21 @@
-FROM registry.cn-qingdao.aliyuncs.com/dataease/alpine-openjdk21-jre
-STOPSIGNAL SIGTERM
-RUN mkdir -p /opt/dataease2.0/drivers/ \
-    /opt/dataease2.0/data/map-origin/ \
-    /opt/dataease2.0/data/static-resource/
+FROM eclipse-temurin:21-jre-jammy
 
-ADD drivers/* /opt/dataease2.0/drivers/
-ADD staticResource/ /opt/dataease2.0/data/static-resource/
-COPY mapFiles /opt/dataease2.0/data/map-origin
+RUN mkdir -p /app/data /opt/ai-metric-studio/drivers
+WORKDIR /app
 
-WORKDIR /opt/apps
+COPY core/core-backend/target/ai-metric-studio.jar /app/ai-metric-studio.jar
+COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN chmod +x /app/docker-entrypoint.sh
 
-ADD core/core-backend/target/CoreApplication.jar /opt/apps/app.jar
+ENV JAVA_OPTS_AUTO=true
+ENV JAVA_OPTS_HEAP_RATIO=10
+ENV JAVA_OPTS_HEAP_MIN_MB=512
+ENV JAVA_OPTS_HEAP_MAX_MB=16384
+ENV MS_SERVER_PORT=8090
+ENV SPRING_PROFILES_ACTIVE=standalone,fork
 
-ENV JAVA_APP_JAR=/opt/apps/app.jar
-ENV RUNNING_PORT=8100
-ENV JAVA_OPTIONS="-Dfile.encoding=utf-8 -Dloader.path=/opt/apps -Dspring.config.additional-location=/opt/apps/config/"
+EXPOSE 8090
+HEALTHCHECK --interval=15s --timeout=5s --retries=20 --start-period=60s \
+  CMD curl -sf http://127.0.0.1:8090/api/ai-metric-studio/health || exit 1
 
-HEALTHCHECK --interval=15s --timeout=5s --retries=20 --start-period=30s CMD nc -zv 127.0.0.1 $RUNNING_PORT
-
-CMD ["/deployments/run-java.sh"]
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
