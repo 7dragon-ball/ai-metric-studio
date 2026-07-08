@@ -39,7 +39,7 @@ pipeline {
                     post {
                         failure {
                             echo 'x86 构建失败，请检查日志'
-                            sendFailureNotification('x86')
+//                             sendFailureNotification('x86')
                         }
                     }
                 }
@@ -62,7 +62,7 @@ pipeline {
                     post {
                         failure {
                             echo 'ARM 构建失败，请检查日志'
-                            sendFailureNotification('arm')
+//                             sendFailureNotification('arm')
                         }
                     }
                 }

@@ -1,5 +1,8 @@
 # builder：容器内 Maven 编译（JDK 21），避免 Jenkins 节点 JDK 版本不足
-FROM docker.m.daocloud.io/library/maven:3.9-eclipse-temurin-21 AS builder
+ARG MAVEN_IMAGE=docker.m.daocloud.io/library/maven:3.9-eclipse-temurin-21
+ARG JRE_IMAGE=docker.m.daocloud.io/library/eclipse-temurin:21-jre-jammy
+
+FROM ${MAVEN_IMAGE} AS builder
 
 WORKDIR /app
 
@@ -22,15 +25,15 @@ COPY core/pom.xml core/
 COPY core/core-frontend/pom.xml core/core-frontend/
 COPY core/core-backend/pom.xml core/core-backend/
 
-RUN mvn -s /root/.m2/settings.xml dependency:go-offline -pl core/core-backend -am -DskipTests || true
+RUN mvn -s /root/.m2/settings.xml dependency:go-offline -pl core/core-backend -am -DskipTests -U || true
 
 COPY . .
 
 ARG MS_BUILD_VERSION=dev
 ENV MS_BUILD_VERSION=${MS_BUILD_VERSION}
-RUN mvn -s /root/.m2/settings.xml package -pl core/core-backend -am -DskipTests
+RUN mvn -s /root/.m2/settings.xml package -pl core/core-backend -am -DskipTests -U
 
-FROM docker.m.daocloud.io/library/eclipse-temurin:21-jre-jammy
+FROM ${JRE_IMAGE}
 
 WORKDIR /app
 

@@ -28,6 +28,12 @@
           <releases><enabled>true</enabled></releases>
           <snapshots><enabled>true</enabled></snapshots>
         </repository>
+        <repository>
+          <id>fit2cloud-public</id>
+          <url>https://repository.fit2cloud.com/repository/fit2cloud-public/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled></snapshots>
+        </repository>
       </repositories>
       <pluginRepositories>
         <pluginRepository>

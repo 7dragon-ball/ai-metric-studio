@@ -30,9 +30,22 @@ cat <<EOF
   - 提交: ${GIT_COMMIT_SHORT}
 EOF
 
+# ARM 节点 daocloud 常超时，默认回退 Docker Hub（可通过 MAVEN_IMAGE / JRE_IMAGE 覆盖）
+if [ "${MS_ARCH}" = "arm64" ]; then
+  MAVEN_IMAGE="${MAVEN_IMAGE:-maven:3.9-eclipse-temurin-21}"
+  JRE_IMAGE="${JRE_IMAGE:-eclipse-temurin:21-jre-jammy}"
+else
+  MAVEN_IMAGE="${MAVEN_IMAGE:-docker.m.daocloud.io/library/maven:3.9-eclipse-temurin-21}"
+  JRE_IMAGE="${JRE_IMAGE:-docker.m.daocloud.io/library/eclipse-temurin:21-jre-jammy}"
+fi
+
 # 构建镜像（编译在 Dockerfile 内完成，无需宿主机 mvn）
 echo "=== 构建 Metric Studio 镜像 ==="
+echo "  - Maven 基础镜像: ${MAVEN_IMAGE}"
+echo "  - JRE 基础镜像: ${JRE_IMAGE}"
 docker build --platform "linux/${MS_ARCH}" \
+  --build-arg MAVEN_IMAGE="${MAVEN_IMAGE}" \
+  --build-arg JRE_IMAGE="${JRE_IMAGE}" \
   --build-arg MS_BUILD_VERSION="${MS_VERSION}" \
   -t "${REGISTRY_IMAGE}" . || {
   echo "错误: Docker 镜像构建失败"
