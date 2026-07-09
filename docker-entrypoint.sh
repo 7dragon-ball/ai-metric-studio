@@ -10,5 +10,6 @@ if [ "${JAVA_OPTS_AUTO:-}" = "true" ]; then
 fi
 
 export JAVA_OPTS="${JAVA_OPTS:-} -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE:-standalone}"
+export JAVA_OPTS="${JAVA_OPTS} -Dserver.port=${MS_SERVER_PORT:-8090}"
 
 exec java ${JAVA_OPTS} -jar /app/ai-metric-studio.jar

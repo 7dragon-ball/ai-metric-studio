@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.*;
 public interface DataSourceExtMapper extends BaseMapper<DataSourceNodePO> {
 
 
-    @Select("select  unix_timestamp(current_timestamp())  as currentTimestamp")
+    @Select("SELECT FLOOR(EXTRACT(EPOCH FROM CURRENT_TIMESTAMP))::BIGINT AS currentTimestamp")
     @Results(
             id = "selectTimestamp",
             value = {
