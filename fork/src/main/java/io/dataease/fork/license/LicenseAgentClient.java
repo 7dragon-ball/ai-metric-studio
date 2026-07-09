@@ -18,7 +18,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * 与 Simple-ETL {@code LicenseAgentClient} 对齐：license-agent + product=simple-etl + 日缓存。
+ * 与 Simple-ETL / 平台数据增强 License 对齐：license-agent + product=simple-etl + 日缓存。
  */
 @Component
 public class LicenseAgentClient {

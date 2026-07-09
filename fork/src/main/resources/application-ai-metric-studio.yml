@@ -29,6 +29,8 @@ ms:
   materialize-page-size: ${MS_MATERIALIZE_PAGE_SIZE:10000}
   materialize-max-rows: ${MS_MATERIALIZE_MAX_ROWS:1000000}
   materialize-insert-batch-size: ${MS_MATERIALIZE_INSERT_BATCH_SIZE:2000}
+  default-tenant-id: ${MS_DEFAULT_TENANT_ID:1}
+  default-oid: ${MS_DEFAULT_OID:1}
 
 # 与 Simple-ETL 相同：license-agent + product=simple-etl
 license:

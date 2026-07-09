@@ -13,6 +13,8 @@ public class ForkProperties {
     private int materializePageSize = 10_000;
     private int materializeMaxRows = 1_000_000;
     private int materializeInsertBatchSize = 2_000;
+    private String defaultTenantId = "1";
+    private long defaultOid = 1L;
 
     public Platform getPlatform() {
         return platform;
@@ -60,6 +62,22 @@ public class ForkProperties {
 
     public void setMaterializeInsertBatchSize(int materializeInsertBatchSize) {
         this.materializeInsertBatchSize = materializeInsertBatchSize;
+    }
+
+    public String getDefaultTenantId() {
+        return defaultTenantId;
+    }
+
+    public void setDefaultTenantId(String defaultTenantId) {
+        this.defaultTenantId = defaultTenantId;
+    }
+
+    public long getDefaultOid() {
+        return defaultOid;
+    }
+
+    public void setDefaultOid(long defaultOid) {
+        this.defaultOid = defaultOid;
     }
 
     public static class Platform {

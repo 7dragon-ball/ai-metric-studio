@@ -86,22 +86,11 @@ public class PlatformTokenFilter implements Filter {
                 writeUnauthorized(response, "用户标识无效");
                 return;
             }
-            Object oid = profile.get("oid");
-            if (oid != null && StringUtils.isNumeric(String.valueOf(oid))) {
-                user.setDefaultOid(Long.parseLong(String.valueOf(oid)));
-            } else {
-                user.setDefaultOid(1L);
-            }
+            user.setDefaultOid(properties.getDefaultOid());
             UserUtils.setUserInfo(user);
 
-            Object tenantId = profile.get("tenantId");
-            if (tenantId != null) {
-                ForkRequestContext.setTenantId(String.valueOf(tenantId));
-            }
-            Object level = profile.get("level");
-            if (level != null && StringUtils.isNumeric(String.valueOf(level))) {
-                ForkRequestContext.setLevel(Integer.parseInt(String.valueOf(level)));
-            }
+            ForkRequestContext.setTenantId(properties.getDefaultTenantId());
+            ForkRequestContext.setLevel(resolveAdminLevel(profile));
 
             Object username = profile.get("username");
             if (username == null) {
@@ -161,6 +150,15 @@ public class PlatformTokenFilter implements Filter {
             return deToken.trim();
         }
         return null;
+    }
+
+    /** 仅 users.special=1 视为管理员（level=1）。 */
+    private static int resolveAdminLevel(Map<String, Object> profile) {
+        Object special = profile.get("special");
+        if (special != null && StringUtils.isNumeric(String.valueOf(special))) {
+            return Integer.parseInt(String.valueOf(special)) == 1 ? 1 : 0;
+        }
+        return 0;
     }
 
     private Map<String, Object> validateWithPlatform(String token) {
