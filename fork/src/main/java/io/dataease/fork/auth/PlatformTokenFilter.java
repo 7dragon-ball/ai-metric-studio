@@ -147,6 +147,11 @@ public class PlatformTokenFilter implements Filter {
         if (StringUtils.isNotBlank(deToken)) {
             return deToken.trim();
         }
+        // 与平台 SPA / ETL 一致：access-token
+        String platformToken = request.getHeader("access-token");
+        if (StringUtils.isNotBlank(platformToken)) {
+            return platformToken.trim();
+        }
         return null;
     }
 
