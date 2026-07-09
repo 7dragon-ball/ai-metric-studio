@@ -3,6 +3,9 @@ spring:
     name: ai-metric-studio
   main:
     allow-bean-definition-overriding: true
+  sql:
+    init:
+      mode: never
   datasource:
     driver-class-name: org.postgresql.Driver
     url: jdbc:postgresql://${MS_DB_HOST:ai-pg}:${MS_DB_PORT:5432}/${MS_DB_NAME:ai_metric_studio}

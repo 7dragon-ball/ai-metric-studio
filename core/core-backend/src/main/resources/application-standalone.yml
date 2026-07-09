@@ -4,6 +4,9 @@ spring:
     url: jdbc:postgresql://${MS_DB_HOST:ai-pg}:${MS_DB_PORT:5432}/${MS_DB_NAME:ai_metric_studio}
     username: ${MS_DB_USERNAME:postgres}
     password: ${MS_DB_PASSWORD:}
+  sql:
+    init:
+      mode: never
   messages:
     basename: i18n/lic,i18n/core,i18n/permissions,i18n/xpack,i18n/sync
   flyway:
