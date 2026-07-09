@@ -53,11 +53,11 @@ public interface DataSetAssistantMapper {
             cdtf.date_format_type as cdtf_date_format_type,
             cdtf.params as cdtf_params
             
-            from `core_dataset_group` cdg
-            left join `core_dataset_table` cdt on cdg.id =  cdt.dataset_group_id
-            left join `core_dataset_table_field` cdtf on cdtf.dataset_group_id = cdg.id and (cdtf.dataset_table_id is NULL or cdtf.dataset_table_id = cdt.id)
-            inner join `core_datasource` cd on cdt.datasource_id = cd.id
-            where  cdg.is_cross != 1 and (cd.STATUS IS NULL OR cd.STATUS != 'Error')
+            from core_dataset_group cdg
+            left join core_dataset_table cdt on cdg.id =  cdt.dataset_group_id
+            left join core_dataset_table_field cdtf on cdtf.dataset_group_id = cdg.id and (cdtf.dataset_table_id is NULL or cdtf.dataset_table_id = cdt.id)
+            inner join core_datasource cd on cdt.datasource_id = cd.id
+            where  cdg.is_cross != 1 and (cd.status IS NULL OR cd.status != 'Error')
             ${ew.customSqlSegment}
             """
     )
@@ -115,11 +115,11 @@ public interface DataSetAssistantMapper {
         cdtf.date_format as cdtf_date_format,
         cdtf.date_format_type as cdtf_date_format_type,
         cdtf.params as cdtf_params
-    FROM `core_dataset_table` cdt
-    INNER JOIN `core_datasource` cd ON cdt.datasource_id = cd.id and (cd.STATUS IS NULL OR cd.STATUS != 'Error')
-    INNER JOIN `core_dataset_group` cdg ON cdg.id = cdt.dataset_group_id
+    FROM core_dataset_table cdt
+    INNER JOIN core_datasource cd ON cdt.datasource_id = cd.id and (cd.status IS NULL OR cd.status != 'Error')
+    INNER JOIN core_dataset_group cdg ON cdg.id = cdt.dataset_group_id
         AND cdg.is_cross != 1
-    INNER JOIN `core_dataset_table_field` cdtf ON cdtf.dataset_group_id = cdg.id and (cdtf.dataset_table_id is NULL or cdtf.dataset_table_id = cdt.id)
+    INNER JOIN core_dataset_table_field cdtf ON cdtf.dataset_group_id = cdg.id and (cdtf.dataset_table_id is NULL or cdtf.dataset_table_id = cdt.id)
     where not exists( select 1 from user_ds_permissions ds_p where cd.id = ds_p.resource_id )
     and not exists( select 1 from user_dg_permissions dg_p where cdg.id = dg_p.resource_id )
     ${ew.customSqlSegment}
@@ -207,12 +207,12 @@ public interface DataSetAssistantMapper {
         cdtf.date_format as cdtf_date_format,
         cdtf.date_format_type as cdtf_date_format_type,
         cdtf.params as cdtf_params
-    FROM `core_dataset_table` cdt
-    INNER JOIN `core_datasource` cd ON cdt.datasource_id = cd.id 
-        AND (cd.STATUS IS NULL OR cd.STATUS != 'Error')
-    INNER JOIN `core_dataset_group` cdg ON cdg.id = cdt.dataset_group_id
+    FROM core_dataset_table cdt
+    INNER JOIN core_datasource cd ON cdt.datasource_id = cd.id 
+        AND (cd.status IS NULL OR cd.status != 'Error')
+    INNER JOIN core_dataset_group cdg ON cdg.id = cdt.dataset_group_id
         AND cdg.is_cross != 1
-    INNER JOIN `core_dataset_table_field` cdtf ON cdtf.dataset_group_id = cdg.id and (cdtf.dataset_table_id is NULL or cdtf.dataset_table_id = cdt.id)
+    INNER JOIN core_dataset_table_field cdtf ON cdtf.dataset_group_id = cdg.id and (cdtf.dataset_table_id is NULL or cdtf.dataset_table_id = cdt.id)
     INNER JOIN user_ds_permissions ds_p ON cd.id = ds_p.resource_id
     INNER JOIN user_dg_permissions dg_p ON cdg.id = dg_p.resource_id
     ${ew.customSqlSegment}

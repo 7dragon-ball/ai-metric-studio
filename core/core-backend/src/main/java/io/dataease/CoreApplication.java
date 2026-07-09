@@ -2,6 +2,7 @@ package io.dataease;
 
 import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.auth.filter.FilterConfig;
+import io.dataease.fork.config.BuiltinLicenseComponentExcludeFilter;
 import io.dataease.fork.config.ForkAutoConfiguration;
 import io.dataease.listener.EhCacheStartListener;
 import io.dataease.mybatisplus.MyBatisPlusPaginationInnerConfig;
@@ -30,6 +31,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
                 @ComponentScan.Filter(
                         type = FilterType.ASSIGNABLE_TYPE,
                         classes = MyBatisPlusPaginationInnerConfig.class
+                ),
+                @ComponentScan.Filter(
+                        type = FilterType.CUSTOM,
+                        classes = BuiltinLicenseComponentExcludeFilter.class
                 )
         }
 )
