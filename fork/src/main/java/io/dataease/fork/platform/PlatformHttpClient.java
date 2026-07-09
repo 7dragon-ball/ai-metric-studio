@@ -3,10 +3,9 @@ package io.dataease.fork.platform;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import io.dataease.fork.config.ForkProperties;
-import io.dataease.fork.platform.PlatformHttpClients;
+import io.dataease.fork.auth.ForkInnerAuth;
 import java.lang.reflect.Type;
 import java.util.Collections;
-import io.dataease.fork.auth.ForkInnerAuth;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -138,9 +137,7 @@ public class PlatformHttpClient {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(MediaType.parseMediaTypes("application/json"));
-        if (StringUtils.isNotBlank(properties.getInnerSecret())) {
-            headers.set(InnerSecretFilter.INNER_SECRET_HEADER, properties.getInnerSecret());
-        }
+        headers.set(ForkInnerAuth.INNER_SECRET_HEADER, ForkInnerAuth.INNER_SECRET);
         return headers;
     }
 }

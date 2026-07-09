@@ -1,6 +1,5 @@
 package io.dataease.fork.platform;
 
-import io.dataease.fork.config.ForkProperties;
 import io.dataease.fork.context.ForkRequestContext;
 import java.util.HashMap;
 import java.util.List;
