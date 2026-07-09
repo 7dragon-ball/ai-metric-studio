@@ -8,16 +8,11 @@ import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.Set;
-import org.springframework.stereotype.Component;
 
 /**
  * 与 Simple-ETL {@code LicenseFilter} 对齐：除 health 外所有请求校验 license-agent。
  */
-@Component
 public class LicenseFilter implements Filter {
-
-    private static final Set<String> SKIP_SUFFIX = Set.of("/health");
 
     private final LicenseAgentClient licenseAgentClient;
 
@@ -53,12 +48,7 @@ public class LicenseFilter implements Filter {
         if (path.startsWith(contextPath)) {
             path = path.substring(contextPath.length());
         }
-        for (String suffix : SKIP_SUFFIX) {
-            if (path.equals(suffix) || path.endsWith(suffix)) {
-                return true;
-            }
-        }
-        return false;
+        return path.equals("/health") || path.startsWith("/health/");
     }
 
     private void sendForbidden(HttpServletResponse response, String msg) throws IOException {

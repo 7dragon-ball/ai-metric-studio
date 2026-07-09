@@ -6,6 +6,7 @@ import io.dataease.fork.config.ForkProperties;
 import io.dataease.fork.platform.PlatformHttpClients;
 import java.lang.reflect.Type;
 import java.util.Collections;
+import io.dataease.fork.auth.ForkInnerAuth;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.util.UriComponentsBuilder;
 
 @Component
 public class PlatformHttpClient {
@@ -46,7 +48,7 @@ public class PlatformHttpClient {
         String url = buildUrl(path, query);
         ResponseEntity<String> response = restTemplate.exchange(
                 url, HttpMethod.GET, new HttpEntity<>(jsonHeaders()), String.class);
-        Map<String, Object> body = gson.fromJson(response.getBody(), MAP_TYPE);
+        Map<String, Object> body = parseBody(response.getBody());
         if (body == null) {
             return Collections.emptyList();
         }
@@ -65,10 +67,7 @@ public class PlatformHttpClient {
     }
 
     private Map<String, Object> unwrap(String body) {
-        if (StringUtils.isBlank(body)) {
-            return Collections.emptyMap();
-        }
-        Map<String, Object> parsed = gson.fromJson(body, MAP_TYPE);
+        Map<String, Object> parsed = parseBody(body);
         if (parsed == null) {
             return Collections.emptyMap();
         }
@@ -81,6 +80,34 @@ public class PlatformHttpClient {
         return parsed;
     }
 
+    private Map<String, Object> parseBody(String body) {
+        if (StringUtils.isBlank(body)) {
+            return null;
+        }
+        Map<String, Object> parsed = gson.fromJson(body, MAP_TYPE);
+        if (parsed == null) {
+            return null;
+        }
+        assertPlatformSuccess(parsed);
+        return parsed;
+    }
+
+    private void assertPlatformSuccess(Map<String, Object> body) {
+        if (!body.containsKey("code")) {
+            return;
+        }
+        Object codeObj = body.get("code");
+        if (codeObj == null || !StringUtils.isNumeric(String.valueOf(codeObj))) {
+            return;
+        }
+        int code = Integer.parseInt(String.valueOf(codeObj));
+        if (code == 0 || code == 200) {
+            return;
+        }
+        String message = String.valueOf(body.getOrDefault("message", "platform api failed"));
+        throw new IllegalStateException("Platform API error (code=" + code + "): " + message);
+    }
+
     private String buildUrl(String path, Map<String, String> query) {
         Map<String, String> mergedQuery = new HashMap<>();
         if (query != null) {
@@ -88,29 +115,15 @@ public class PlatformHttpClient {
         }
         if (!mergedQuery.containsKey("tenant_id")) {
             String tenantId = io.dataease.fork.context.ForkRequestContext.getTenantId();
-            if (org.apache.commons.lang3.StringUtils.isNotBlank(tenantId)) {
+            if (StringUtils.isNotBlank(tenantId)) {
                 mergedQuery.put("tenant_id", tenantId);
             }
         }
         String base = StringUtils.removeEnd(properties.getPlatform().getUrl(), "/");
         String normalizedPath = normalizeInnerPath(path);
-        StringBuilder sb = new StringBuilder(base);
-        if (!normalizedPath.startsWith("/")) {
-            sb.append('/');
-        }
-        sb.append(normalizedPath);
-        if (!mergedQuery.isEmpty()) {
-            sb.append('?');
-            boolean first = true;
-            for (Map.Entry<String, String> entry : mergedQuery.entrySet()) {
-                if (!first) {
-                    sb.append('&');
-                }
-                sb.append(entry.getKey()).append('=').append(entry.getValue());
-                first = false;
-            }
-        }
-        return sb.toString();
+        UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(base).path(normalizedPath);
+        mergedQuery.forEach(builder::queryParam);
+        return builder.build().encode().toUriString();
     }
 
     /** 平台 Inner API 挂载在 {BASELINE_CONTEXT}/api/inner */
@@ -118,13 +131,16 @@ public class PlatformHttpClient {
         if (path.startsWith("/inner/") && !path.startsWith("/api/inner/")) {
             return "/api" + path;
         }
-        return path;
+        return path.startsWith("/") ? path : "/" + path;
     }
 
     private HttpHeaders jsonHeaders() {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(MediaType.parseMediaTypes("application/json"));
+        if (StringUtils.isNotBlank(properties.getInnerSecret())) {
+            headers.set(InnerSecretFilter.INNER_SECRET_HEADER, properties.getInnerSecret());
+        }
         return headers;
     }
 }

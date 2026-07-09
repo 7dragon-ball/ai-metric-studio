@@ -52,7 +52,11 @@ public class PlatformDatasourceBridge {
         if (config == null || config.get(PLATFORM_DS_ID) == null) {
             return null;
         }
-        return Long.parseLong(String.valueOf(config.get(PLATFORM_DS_ID)));
+        try {
+            return Long.parseLong(String.valueOf(config.get(PLATFORM_DS_ID)));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     public boolean isPlatformDatasource(String configuration) {
@@ -74,6 +78,15 @@ public class PlatformDatasourceBridge {
     }
 
     private void applyBridge(DatasourceSchemaDTO ds, Long platformDsId, Map<String, Object> bridge) {
+        if (bridge == null || bridge.isEmpty()) {
+            throw new IllegalStateException("exec-bridge 返回为空, platformDsId=" + platformDsId);
+        }
+        Object jdbcUrl = bridge.get("jdbcUrl");
+        Object driver = bridge.get("driverClassName");
+        if (jdbcUrl == null || StringUtils.isBlank(String.valueOf(jdbcUrl))
+                || driver == null || StringUtils.isBlank(String.valueOf(driver))) {
+            throw new IllegalStateException("exec-bridge 缺少 jdbcUrl/driverClassName, platformDsId=" + platformDsId);
+        }
         String platformDbType = String.valueOf(bridge.getOrDefault("dbType", "mysql"));
         String calciteType = mapPlatformDbTypeToCalcite(platformDbType);
         ds.setType(calciteType);

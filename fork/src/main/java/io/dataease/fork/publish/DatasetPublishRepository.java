@@ -1,5 +1,6 @@
 package io.dataease.fork.publish;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -72,11 +73,28 @@ public class DatasetPublishRepository {
     }
 
     public boolean isSyncRunning(Long datasetId) {
-        String status = jdbcTemplate.queryForObject(
+        List<String> statuses = jdbcTemplate.query(
                 "SELECT sync_status FROM core_dataset_group WHERE id = ?",
-                String.class,
+                (rs, rowNum) -> rs.getString(1),
                 datasetId);
-        return "running".equalsIgnoreCase(status);
+        if (statuses.isEmpty()) {
+            return false;
+        }
+        return "running".equalsIgnoreCase(statuses.get(0));
+    }
+
+    /** 原子抢占同步锁；返回 false 表示已有同步在进行。 */
+    public boolean tryMarkSyncRunning(Long datasetId) {
+        int updated = jdbcTemplate.update(
+                """
+                UPDATE core_dataset_group
+                SET sync_status = 'running', last_update_time = ?
+                WHERE id = ?
+                  AND (sync_status IS NULL OR lower(sync_status) <> 'running')
+                """,
+                System.currentTimeMillis(),
+                datasetId);
+        return updated > 0;
     }
 
     public void markSyncStatus(Long datasetId, String status) {

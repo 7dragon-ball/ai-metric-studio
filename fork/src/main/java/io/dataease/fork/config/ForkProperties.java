@@ -1,15 +1,12 @@
 package io.dataease.fork.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
-@Component
 @ConfigurationProperties(prefix = "ms")
 public class ForkProperties {
 
     private Platform platform = new Platform();
     private String duckdbPath = "/app/data/storage.duckdb";
-    private String innerSecret = "";
     private int materializePageSize = 10_000;
     private int materializeMaxRows = 1_000_000;
     private int materializeInsertBatchSize = 2_000;
@@ -30,14 +27,6 @@ public class ForkProperties {
 
     public void setDuckdbPath(String duckdbPath) {
         this.duckdbPath = duckdbPath;
-    }
-
-    public String getInnerSecret() {
-        return innerSecret;
-    }
-
-    public void setInnerSecret(String innerSecret) {
-        this.innerSecret = innerSecret;
     }
 
     public int getMaterializePageSize() {

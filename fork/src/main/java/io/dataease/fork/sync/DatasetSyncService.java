@@ -126,12 +126,16 @@ public class DatasetSyncService {
 
 
     public Map<String, Object> runSync(Long datasetId, String triggerType) throws Exception {
+        Map<String, Object> meta = publishRepository.findPublishMeta(datasetId).orElse(null);
+        if (meta == null) {
+            DEException.throwException("主题库未发布");
+            return Map.of();
+        }
 
-        Map<String, Object> meta = publishRepository.findPublishMeta(datasetId)
-
-                .orElseThrow(() -> new IllegalStateException("主题库未发布"));
-
-        publishRepository.markSyncStatus(datasetId, "running");
+        if (!publishRepository.tryMarkSyncRunning(datasetId)) {
+            DEException.throwException("当前数据集正在进行数据同步，请稍后再试");
+            return Map.of();
+        }
 
         try {
 

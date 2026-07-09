@@ -25,7 +25,6 @@ ms:
   platform:
     url: ${MS_PLATFORM_URL:http://ai-platform:8080}
   duckdb-path: ${MS_DUCKDB_PATH:/app/data/storage.duckdb}
-  inner-secret: ${MS_INNER_SECRET:}
   materialize-page-size: ${MS_MATERIALIZE_PAGE_SIZE:10000}
   materialize-max-rows: ${MS_MATERIALIZE_MAX_ROWS:1000000}
   materialize-insert-batch-size: ${MS_MATERIALIZE_INSERT_BATCH_SIZE:2000}

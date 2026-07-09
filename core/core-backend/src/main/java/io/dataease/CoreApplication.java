@@ -1,8 +1,10 @@
 package io.dataease;
 
 import io.dataease.datasource.provider.CalciteProvider;
+import io.dataease.auth.filter.FilterConfig;
 import io.dataease.fork.config.ForkAutoConfiguration;
 import io.dataease.listener.EhCacheStartListener;
+import io.dataease.mybatisplus.MyBatisPlusPaginationInnerConfig;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration;
@@ -16,10 +18,20 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @SpringBootApplication(exclude = {QuartzAutoConfiguration.class, FlywayAutoConfiguration.class})
 @ComponentScan(
         basePackages = "io.dataease",
-        excludeFilters = @ComponentScan.Filter(
-                type = FilterType.ASSIGNABLE_TYPE,
-                classes = CalciteProvider.class
-        )
+        excludeFilters = {
+                @ComponentScan.Filter(
+                        type = FilterType.ASSIGNABLE_TYPE,
+                        classes = CalciteProvider.class
+                ),
+                @ComponentScan.Filter(
+                        type = FilterType.ASSIGNABLE_TYPE,
+                        classes = FilterConfig.class
+                ),
+                @ComponentScan.Filter(
+                        type = FilterType.ASSIGNABLE_TYPE,
+                        classes = MyBatisPlusPaginationInnerConfig.class
+                )
+        }
 )
 @EnableCaching
 @EnableScheduling
