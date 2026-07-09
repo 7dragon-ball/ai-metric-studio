@@ -15,14 +15,9 @@ import org.springframework.core.Ordered;
 public class ForkFilterConfig {
 
     @Bean
-    public InnerSecretFilter innerSecretFilter() {
-        return new InnerSecretFilter();
-    }
-
-    @Bean
-    public FilterRegistrationBean<InnerSecretFilter> innerSecretFilterRegistration(InnerSecretFilter filter) {
+    public FilterRegistrationBean<InnerSecretFilter> innerSecretFilterRegistration() {
         FilterRegistrationBean<InnerSecretFilter> registration = new FilterRegistrationBean<>();
-        registration.setFilter(filter);
+        registration.setFilter(new InnerSecretFilter());
         registration.addUrlPatterns("/*");
         registration.setName("innerSecretFilter");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE - 5);
@@ -36,11 +31,6 @@ public class ForkFilterConfig {
     }
 
     @Bean
-    public LicenseFilter licenseFilter(LicenseAgentClient licenseAgentClient) {
-        return new LicenseFilter(licenseAgentClient);
-    }
-
-    @Bean
     public FilterRegistrationBean<PlatformTokenFilter> platformTokenFilterRegistration(PlatformTokenFilter filter) {
         FilterRegistrationBean<PlatformTokenFilter> registration = new FilterRegistrationBean<>();
         registration.setFilter(filter);
@@ -51,11 +41,11 @@ public class ForkFilterConfig {
     }
 
     @Bean
-    public FilterRegistrationBean<LicenseFilter> licenseFilterRegistration(LicenseFilter filter) {
+    public FilterRegistrationBean<LicenseFilter> licenseFilterRegistration(LicenseAgentClient licenseAgentClient) {
         FilterRegistrationBean<LicenseFilter> registration = new FilterRegistrationBean<>();
-        registration.setFilter(filter);
+        registration.setFilter(new LicenseFilter(licenseAgentClient));
         registration.addUrlPatterns("/*");
-        registration.setName("licenseFilter");
+        registration.setName("metricStudioLicenseFilter");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
         return registration;
     }
