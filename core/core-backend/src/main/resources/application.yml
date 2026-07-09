@@ -49,6 +49,11 @@ logging:
 quartz:
   enabled: true
   scheduler-name: deSyncJob
+  # fit2cloud quartz-spring-boot-starter 只读 quartz.properties，不读 spring.quartz
+  properties:
+    org.quartz.jobStore.driverDelegateClass: org.quartz.impl.jdbcjobstore.PostgreSQLDelegate
+    org.quartz.jobStore.isClustered: "false"
+    org.quartz.jobStore.useProperties: "false"
 
 dataease:
   version: '@project.version@'

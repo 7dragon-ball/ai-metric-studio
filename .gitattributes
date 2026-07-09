@@ -5,3 +5,4 @@
 *.xml linguist-language=Java
 *.css linguist-language=Java
 *.ts linguist-language=Java
+*.sh text eol=lf

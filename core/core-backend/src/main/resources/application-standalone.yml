@@ -11,22 +11,6 @@ spring:
     basename: i18n/lic,i18n/core,i18n/permissions,i18n/xpack,i18n/sync
   flyway:
     enabled: false
-  quartz:
-    job-store-type: jdbc
-    properties:
-      org:
-        quartz:
-          jobStore:
-            class: org.quartz.impl.jdbcjobstore.JobStoreTX
-            driverDelegateClass: org.quartz.impl.jdbcjobstore.PostgreSQLDelegate
-            tablePrefix: QRTZ_
-            isClustered: false
-            useProperties: false
-          scheduler:
-            instanceName: deSyncJob
-            instanceId: AUTO
-          threadPool:
-            threadCount: 10
 
 mybatis-plus:
   mapper-locations: classpath:mybatis/*.xml
