@@ -9,6 +9,6 @@ if [ "${JAVA_OPTS_AUTO:-}" = "true" ]; then
   export JAVA_OPTS="${JAVA_OPTS:-} -Xms${HEAP_MB}m -Xmx${HEAP_MB}m -XX:+UseG1GC"
 fi
 
-export JAVA_OPTS="${JAVA_OPTS:-} -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE:-standalone,fork}"
+export JAVA_OPTS="${JAVA_OPTS:-} -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE:-standalone}"
 
 exec java ${JAVA_OPTS} -jar /app/ai-metric-studio.jar
