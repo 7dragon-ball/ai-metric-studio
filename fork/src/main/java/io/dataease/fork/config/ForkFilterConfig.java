@@ -41,9 +41,10 @@ public class ForkFilterConfig {
     }
 
     @Bean
-    public FilterRegistrationBean<LicenseFilter> licenseFilterRegistration(LicenseAgentClient licenseAgentClient) {
+    public FilterRegistrationBean<LicenseFilter> licenseFilterRegistration(
+            LicenseAgentClient licenseAgentClient, ForkProperties forkProperties) {
         FilterRegistrationBean<LicenseFilter> registration = new FilterRegistrationBean<>();
-        registration.setFilter(new LicenseFilter(licenseAgentClient));
+        registration.setFilter(new LicenseFilter(licenseAgentClient, forkProperties));
         registration.addUrlPatterns("/*");
         registration.setName("metricStudioLicenseFilter");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);

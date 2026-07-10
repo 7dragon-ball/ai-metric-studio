@@ -40,8 +40,12 @@ ms:
 springdoc:
   api-docs:
     enabled: ${MS_SWAGGER_ENABLED:false}
+    groups:
+      enabled: true
   swagger-ui:
     enabled: ${MS_SWAGGER_ENABLED:false}
+    tags-sorter: alpha
+  show-actuator: false
 
 knife4j:
   enable: ${MS_SWAGGER_ENABLED:false}

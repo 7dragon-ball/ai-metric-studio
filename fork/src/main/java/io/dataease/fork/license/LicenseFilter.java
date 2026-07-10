@@ -1,5 +1,6 @@
 package io.dataease.fork.license;
 
+import io.dataease.fork.config.ForkProperties;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -15,9 +16,11 @@ import java.io.IOException;
 public class LicenseFilter implements Filter {
 
     private final LicenseAgentClient licenseAgentClient;
+    private final ForkProperties forkProperties;
 
-    public LicenseFilter(LicenseAgentClient licenseAgentClient) {
+    public LicenseFilter(LicenseAgentClient licenseAgentClient, ForkProperties forkProperties) {
         this.licenseAgentClient = licenseAgentClient;
+        this.forkProperties = forkProperties;
     }
 
     @Override
@@ -48,7 +51,20 @@ public class LicenseFilter implements Filter {
         if (path.startsWith(contextPath)) {
             path = path.substring(contextPath.length());
         }
-        return path.equals("/health") || path.startsWith("/health/");
+        return path.equals("/health")
+                || path.startsWith("/health/")
+                || (forkProperties.isSwaggerEnabled() && isSwaggerPath(path));
+    }
+
+    private static boolean isSwaggerPath(String path) {
+        return path.equals("/doc.html")
+                || path.equals("/swagger-ui.html")
+                || path.startsWith("/swagger-ui/")
+                || path.equals("/swagger-resources")
+                || path.startsWith("/swagger-resources/")
+                || path.equals("/v3/api-docs")
+                || path.startsWith("/v3/api-docs/")
+                || path.startsWith("/webjars/");
     }
 
     private void sendForbidden(HttpServletResponse response, String msg) throws IOException {
