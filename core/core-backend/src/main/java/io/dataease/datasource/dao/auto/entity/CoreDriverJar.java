@@ -1,8 +1,10 @@
 package io.dataease.datasource.dao.auto.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.dataease.mybatisplus.BooleanSmallintTypeHandler;
 import java.io.Serializable;
 
 /**
@@ -46,6 +48,7 @@ public class CoreDriverJar implements Serializable {
 
     private String transName;
 
+    @TableField(typeHandler = BooleanSmallintTypeHandler.class)
     private Boolean isTransName;
 
     public Long getId() {

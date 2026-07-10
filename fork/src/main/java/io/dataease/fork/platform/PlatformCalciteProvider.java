@@ -34,6 +34,8 @@ import io.dataease.utils.CommonThreadPool;
 
 import io.dataease.utils.LogUtil;
 
+import jakarta.annotation.Resource;
+
 import java.sql.Connection;
 
 import java.sql.SQLException;
@@ -52,15 +54,21 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 
+import org.springframework.context.annotation.Primary;
+
+import org.springframework.stereotype.Component;
+
 
 
 /**
 
  * 覆盖 calciteProvider：所有 Calcite 执行前经 {@link PlatformDatasourceBridge} 解析 exec-bridge。
 
- * Bean 由 {@link io.dataease.fork.config.ForkAutoConfiguration} 显式注册。
-
  */
+
+@Primary
+
+@Component("calciteProvider")
 
 public class PlatformCalciteProvider extends CalciteProvider {
 
@@ -70,25 +78,21 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
     private final PlatformMetadataClient metadataClient;
 
-    private final EngineManage engineManage;
+    @Resource
 
-    private final CommonThreadPool commonThreadPool;
+    private EngineManage engineManage;
+
+    @Resource
+
+    private CommonThreadPool commonThreadPool;
 
 
 
-    public PlatformCalciteProvider(
-            PlatformDatasourceBridge platformBridge,
-            PlatformMetadataClient metadataClient,
-            EngineManage engineManage,
-            CommonThreadPool commonThreadPool) {
+    public PlatformCalciteProvider(PlatformDatasourceBridge platformBridge, PlatformMetadataClient metadataClient) {
 
         this.platformBridge = platformBridge;
 
         this.metadataClient = metadataClient;
-
-        this.engineManage = engineManage;
-
-        this.commonThreadPool = commonThreadPool;
 
         LogUtil.info("PlatformCalciteProvider initialized");
 

@@ -1,4 +1,4 @@
-package io.dataease.fork.mybatis;
+package io.dataease.mybatisplus;
 
 import java.sql.CallableStatement;
 import java.sql.PreparedStatement;
@@ -10,7 +10,7 @@ import org.apache.ibatis.type.MappedJdbcTypes;
 import org.apache.ibatis.type.MappedTypes;
 
 /**
- * PostgreSQL 元库中 0/1 列多为 SMALLINT，DataEase 实体字段为 Boolean，需显式转换。
+ * PostgreSQL 元库 0/1 列多为 SMALLINT，DataEase 实体字段为 Boolean，需显式转换。
  */
 @MappedTypes({Boolean.class, boolean.class})
 @MappedJdbcTypes({JdbcType.SMALLINT, JdbcType.TINYINT, JdbcType.INTEGER, JdbcType.BIT})
