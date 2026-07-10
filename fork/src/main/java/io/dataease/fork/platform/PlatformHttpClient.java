@@ -15,6 +15,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -22,10 +23,8 @@ import org.springframework.web.util.UriComponentsBuilder;
 @Component
 public class PlatformHttpClient {
 
-    private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {
-    }.getType();
-    private static final Type LIST_MAP_TYPE = new TypeToken<List<Map<String, Object>>>() {
-    }.getType();
+    private static final int CONNECT_TIMEOUT_MS = 3_000;
+    private static final int READ_TIMEOUT_MS = 10_000;
 
     private final ForkProperties properties;
     private final RestTemplate restTemplate;
@@ -33,8 +32,20 @@ public class PlatformHttpClient {
 
     public PlatformHttpClient(ForkProperties properties) {
         this.properties = properties;
-        this.restTemplate = PlatformHttpClients.newRestTemplate();
+        this.restTemplate = newRestTemplate();
     }
+
+    public static RestTemplate newRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        factory.setReadTimeout(READ_TIMEOUT_MS);
+        return new RestTemplate(factory);
+    }
+
+    private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {
+    }.getType();
+    private static final Type LIST_MAP_TYPE = new TypeToken<List<Map<String, Object>>>() {
+    }.getType();
 
     public Map<String, Object> getMap(String path, Map<String, String> query) {
         String url = buildUrl(path, query);

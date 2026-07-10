@@ -31,38 +31,19 @@ public final class ForkUserContext {
         CONTEXT.remove();
     }
 
-    public static void setSkipPermission(boolean skip) {
-        Context ctx = CONTEXT.get();
-        if (ctx != null) {
-            CONTEXT.set(new Context(ctx.userId, ctx.username, ctx.source, ctx.resource, ctx.isAll, skip));
-        }
-    }
-
     public static class Context {
         public final String userId;
         public final String username;
         public final Set<String> source;
         public final Set<String> resource;
         public final boolean isAll;
-        public final boolean skipPermission;
 
         Context(String userId, String username, Set<String> source, Set<String> resource, boolean isAll) {
-            this(userId, username, source, resource, isAll, false);
-        }
-
-        Context(
-                String userId,
-                String username,
-                Set<String> source,
-                Set<String> resource,
-                boolean isAll,
-                boolean skipPermission) {
             this.userId = userId;
             this.username = username;
             this.source = Collections.unmodifiableSet(new HashSet<>(source));
             this.resource = Collections.unmodifiableSet(new HashSet<>(resource));
             this.isAll = isAll;
-            this.skipPermission = skipPermission;
         }
     }
 }

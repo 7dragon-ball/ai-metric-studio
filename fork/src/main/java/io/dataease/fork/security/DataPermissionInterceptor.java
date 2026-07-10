@@ -69,7 +69,7 @@ public class DataPermissionInterceptor implements Interceptor {
             }
             return invocation.proceed();
         }
-        if (ctx.isAll || ctx.skipPermission) {
+        if (ctx.isAll) {
             return invocation.proceed();
         }
 

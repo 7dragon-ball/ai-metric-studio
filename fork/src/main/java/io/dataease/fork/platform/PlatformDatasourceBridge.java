@@ -18,15 +18,9 @@ import io.dataease.utils.BeanUtils;
 
 import io.dataease.utils.JsonUtil;
 
-import io.dataease.utils.LogUtil;
-
 import java.lang.reflect.Type;
 
-import java.util.ArrayList;
-
 import java.util.HashMap;
-
-import java.util.Iterator;
 
 import java.util.LinkedHashMap;
 
@@ -59,22 +53,6 @@ public class PlatformDatasourceBridge {
 
 
     public static final String PLATFORM_DS_ID = "platformDsId";
-
-
-
-    public enum BridgeResolveMode {
-
-        /** 预览/发布/同步：bridge 失败直接抛错 */
-
-        STRICT,
-
-        /** 启动预热：bridge 失败跳过该数据源并告警 */
-
-        WARMUP
-
-    }
-
-
 
     private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {
 
@@ -113,21 +91,11 @@ public class PlatformDatasourceBridge {
 
     public void resolveExecBridgeConfigs(Map<Long, DatasourceSchemaDTO> dsMap) {
 
-        resolveExecBridgeConfigs(dsMap, BridgeResolveMode.STRICT);
-
-    }
-
-
-
-    public void resolveExecBridgeConfigs(Map<Long, DatasourceSchemaDTO> dsMap, BridgeResolveMode mode) {
-
         if (dsMap == null || dsMap.isEmpty()) {
 
             return;
 
         }
-
-        List<Long> failedIds = new ArrayList<>();
 
         for (DatasourceSchemaDTO ds : dsMap.values()) {
 
@@ -147,71 +115,11 @@ public class PlatformDatasourceBridge {
 
             } catch (Exception ex) {
 
-                if (mode == BridgeResolveMode.WARMUP) {
-
-                    failedIds.add(ds.getId());
-
-                    LogUtil.warn("Skip platform datasource warmup [" + ds.getName() + "], platformDsId="
-
-                            + platformDsId + ": " + ex.getMessage());
-
-                } else {
-
-                    throw wrapBridgeFailure(platformDsId, ex);
-
-                }
+                throw wrapBridgeFailure(platformDsId, ex);
 
             }
 
         }
-
-        if (mode == BridgeResolveMode.WARMUP && !failedIds.isEmpty()) {
-
-            Iterator<Map.Entry<Long, DatasourceSchemaDTO>> iterator = dsMap.entrySet().iterator();
-
-            while (iterator.hasNext()) {
-
-                if (failedIds.contains(iterator.next().getKey())) {
-
-                    iterator.remove();
-
-                }
-
-            }
-
-        }
-
-    }
-
-
-
-    /**
-
-     * 启动预热：platform 源 bridge 失败时返回 false，调用方应跳过 initConnection。
-
-     */
-
-    public boolean tryResolveExecBridgeConfigs(Map<Long, DatasourceSchemaDTO> dsMap) {
-
-        if (dsMap == null || dsMap.isEmpty()) {
-
-            return false;
-
-        }
-
-        boolean hasPlatformDatasource = dsMap.values().stream()
-
-                .anyMatch(ds -> extractPlatformDsId(ds.getConfiguration()) != null);
-
-        if (!hasPlatformDatasource) {
-
-            return true;
-
-        }
-
-        resolveExecBridgeConfigs(dsMap, BridgeResolveMode.WARMUP);
-
-        return !dsMap.isEmpty();
 
     }
 
@@ -219,7 +127,7 @@ public class PlatformDatasourceBridge {
 
     public void resolvePlatformDatasource(DatasourceDTO datasourceDTO) {
 
-        if (datasourceDTO == null || !isPlatformDatasource(datasourceDTO.getConfiguration())) {
+        if (datasourceDTO == null || extractPlatformDsId(datasourceDTO.getConfiguration()) == null) {
 
             return;
 
@@ -229,7 +137,7 @@ public class PlatformDatasourceBridge {
 
         BeanUtils.copyBean(schema, datasourceDTO);
 
-        resolveExecBridgeConfigs(Map.of(schema.getId(), schema), BridgeResolveMode.STRICT);
+        resolveExecBridgeConfigs(Map.of(schema.getId(), schema));
 
         datasourceDTO.setConfiguration(schema.getConfiguration());
 
@@ -278,14 +186,6 @@ public class PlatformDatasourceBridge {
         }
 
         return null;
-
-    }
-
-
-
-    public boolean isPlatformDatasource(String configuration) {
-
-        return extractPlatformDsId(configuration) != null;
 
     }
 

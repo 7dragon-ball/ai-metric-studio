@@ -5,7 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import io.dataease.fork.config.ForkProperties;
-import io.dataease.fork.platform.PlatformHttpClients;
+import io.dataease.fork.platform.PlatformHttpClient;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -38,7 +38,7 @@ public class PlatformPermissionClient {
 
     public PlatformPermissionClient(ForkProperties properties) {
         this.properties = properties;
-        this.restTemplate = PlatformHttpClients.newRestTemplate();
+        this.restTemplate = PlatformHttpClient.newRestTemplate();
     }
 
     public PermissionData getPermission(String username) {

@@ -8,7 +8,7 @@ import io.dataease.fork.auth.PlatformPermissionClient.PermissionData;
 import io.dataease.fork.config.ForkProperties;
 import io.dataease.fork.context.ForkRequestContext;
 import io.dataease.fork.context.ForkUserContext;
-import io.dataease.fork.platform.PlatformHttpClients;
+import io.dataease.fork.platform.PlatformHttpClient;
 import io.dataease.utils.UserUtils;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
@@ -44,7 +44,7 @@ public class PlatformTokenFilter implements Filter {
     public PlatformTokenFilter(ForkProperties properties, PlatformPermissionClient permissionClient) {
         this.properties = properties;
         this.permissionClient = permissionClient;
-        this.restTemplate = PlatformHttpClients.newRestTemplate();
+        this.restTemplate = PlatformHttpClient.newRestTemplate();
     }
 
     @Override
