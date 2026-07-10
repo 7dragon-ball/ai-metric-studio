@@ -12,6 +12,19 @@ public class ForkProperties {
     private int materializeInsertBatchSize = 2_000;
     private String defaultTenantId = "1";
     private long defaultOid = 1L;
+    private Swagger swagger = new Swagger();
+
+    public Swagger getSwagger() {
+        return swagger;
+    }
+
+    public void setSwagger(Swagger swagger) {
+        this.swagger = swagger;
+    }
+
+    public boolean isSwaggerEnabled() {
+        return swagger != null && swagger.isEnabled();
+    }
 
     public Platform getPlatform() {
         return platform;
@@ -78,6 +91,19 @@ public class ForkProperties {
 
         public void setUrl(String url) {
             this.url = url;
+        }
+    }
+
+    public static class Swagger {
+        /** 默认关闭；内网调试时设 MS_SWAGGER_ENABLED=true */
+        private boolean enabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
     }
 }

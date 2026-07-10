@@ -135,7 +135,20 @@ public class PlatformTokenFilter implements Filter {
         return path.equals("/health")
                 || path.startsWith("/health/")
                 || path.startsWith("/inner/")
-                || path.startsWith("/static-resource/");
+                || path.startsWith("/static-resource/")
+                || (properties.isSwaggerEnabled() && isSwaggerPath(path));
+    }
+
+    /** Knife4j / springdoc，与 DataEase WhitelistUtils 对齐，便于内网调试 API */
+    private static boolean isSwaggerPath(String path) {
+        return path.equals("/doc.html")
+                || path.equals("/swagger-ui.html")
+                || path.startsWith("/swagger-ui/")
+                || path.equals("/swagger-resources")
+                || path.startsWith("/swagger-resources/")
+                || path.equals("/v3/api-docs")
+                || path.startsWith("/v3/api-docs/")
+                || path.startsWith("/webjars/");
     }
 
     private String resolveToken(HttpServletRequest request) {

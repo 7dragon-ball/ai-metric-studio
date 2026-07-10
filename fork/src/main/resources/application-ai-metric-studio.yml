@@ -33,6 +33,18 @@ ms:
   materialize-insert-batch-size: ${MS_MATERIALIZE_INSERT_BATCH_SIZE:2000}
   default-tenant-id: ${MS_DEFAULT_TENANT_ID:1}
   default-oid: ${MS_DEFAULT_OID:1}
+  swagger:
+    enabled: ${MS_SWAGGER_ENABLED:false}
+
+# 覆盖 DataEase 默认开启的文档；仅 MS_SWAGGER_ENABLED=true 时暴露
+springdoc:
+  api-docs:
+    enabled: ${MS_SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${MS_SWAGGER_ENABLED:false}
+
+knife4j:
+  enable: ${MS_SWAGGER_ENABLED:false}
 
 # 与 Simple-ETL 相同：license-agent + product=simple-etl
 license:
