@@ -28,4 +28,9 @@ public class PlatformMetadataClient {
         query.put("tableName", tableName);
         return httpClient.getList("/inner/db_config/" + datasourceId + "/ds/columns", query);
     }
+
+    /** 单租户：连通性检查委托平台侧 test_dbconfig_connect_byid */
+    public void checkHealth(Long datasourceId) {
+        httpClient.getMap("/inner/db_config/" + datasourceId + "/ds/health", new HashMap<>());
+    }
 }

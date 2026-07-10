@@ -1,105 +1,429 @@
 package io.dataease.fork.platform;
 
+
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+
+import io.dataease.constant.SQLConstants;
+
+import io.dataease.datasource.dao.auto.entity.CoreDatasource;
+
+import io.dataease.datasource.manage.EngineManage;
+
 import io.dataease.datasource.provider.CalciteProvider;
+
 import io.dataease.exception.DEException;
+
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
+
+import io.dataease.extensions.datasource.dto.DatasourceDTO;
+
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
+
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+
 import io.dataease.extensions.datasource.dto.TableField;
+
 import io.dataease.extensions.datasource.model.SQLMeta;
+
 import io.dataease.i18n.Translator;
+
+import io.dataease.utils.BeanUtils;
+
+import io.dataease.utils.CommonThreadPool;
+
+import io.dataease.utils.LogUtil;
+
+import jakarta.annotation.Resource;
+
 import java.sql.Connection;
+
 import java.sql.SQLException;
+
 import java.util.ArrayList;
+
+import java.util.Arrays;
+
+import java.util.HashMap;
+
 import java.util.List;
+
 import java.util.Map;
+
+import java.util.stream.Collectors;
+
 import org.apache.commons.lang3.StringUtils;
+
 import org.springframework.context.annotation.Primary;
+
 import org.springframework.stereotype.Component;
 
+
+
 /**
- * 覆盖 calciteProvider：预览/发布前将 platform_ds_id 解析为 exec-bridge 临时 JDBC。
+
+ * 覆盖 calciteProvider：所有 Calcite 执行前经 {@link PlatformDatasourceBridge} 解析 exec-bridge。
+
  */
+
 @Primary
+
 @Component("calciteProvider")
+
 public class PlatformCalciteProvider extends CalciteProvider {
 
+
+
     private final PlatformDatasourceBridge platformBridge;
+
     private final PlatformMetadataClient metadataClient;
 
+
+
+    @Resource
+
+    private EngineManage engineManage;
+
+
+
+    @Resource
+
+    private CommonThreadPool commonThreadPool;
+
+
+
     public PlatformCalciteProvider(PlatformDatasourceBridge platformBridge, PlatformMetadataClient metadataClient) {
+
         this.platformBridge = platformBridge;
+
         this.metadataClient = metadataClient;
+
     }
 
+
+
     @Override
+
     public Connection initConnection(Map<Long, DatasourceSchemaDTO> dsMap) throws SQLException {
+
         platformBridge.resolveExecBridgeConfigs(dsMap);
+
         return super.initConnection(dsMap);
+
+    }
+
+
+
+    @Override
+
+    public void initConnectionPool() {
+
+        LogUtil.info("PlatformCalciteProvider: begin init datasource pool (platform sources deferred)...");
+
+        QueryWrapper<CoreDatasource> datasourceQueryWrapper = new QueryWrapper<>();
+
+        List<CoreDatasource> coreDatasources = coreDatasourceMapper.selectList(datasourceQueryWrapper).stream()
+
+                .filter(coreDatasource -> !Arrays.asList("folder", "API", "Excel", "ExcelRemote")
+
+                        .contains(coreDatasource.getType()))
+
+                .collect(Collectors.toList());
+
+        CoreDatasource engine = engineManage.deEngine();
+
+        if (engine != null) {
+
+            coreDatasources.add(engine);
+
+        }
+
+
+
+        for (CoreDatasource coreDatasource : coreDatasources) {
+
+            if (platformBridge.isPlatformDatasource(coreDatasource.getConfiguration())) {
+
+                LogUtil.info("Defer platform datasource pool warmup: " + coreDatasource.getName());
+
+                continue;
+
+            }
+
+            commonThreadPool.addTask(() -> {
+
+                Map<Long, DatasourceSchemaDTO> dsMap = new HashMap<>();
+
+                DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
+
+                BeanUtils.copyBean(datasourceSchemaDTO, coreDatasource);
+
+                datasourceSchemaDTO.setSchemaAlias(String.format(SQLConstants.SCHEMA, datasourceSchemaDTO.getId()));
+
+                dsMap.put(datasourceSchemaDTO.getId(), datasourceSchemaDTO);
+
+                try {
+
+                    initConnection(dsMap);
+
+                } catch (Exception ex) {
+
+                    LogUtil.warn("Skip datasource pool warmup [" + coreDatasource.getName() + "]: " + ex.getMessage());
+
+                }
+
+            });
+
+        }
+
+        LogUtil.info("PlatformCalciteProvider: datasource pool warmup tasks=" + coreDatasources.size());
+
+    }
+
+
+
+    @Override
+    public String checkStatus(DatasourceRequest datasourceRequest) throws Exception {
+        Long platformDsId = resolvePlatformDsId(datasourceRequest);
+        if (platformDsId != null) {
+            metadataClient.checkHealth(platformDsId);
+            return "Success";
+        }
+        return super.checkStatus(datasourceRequest);
     }
 
     @Override
+
+    public void update(DatasourceDTO datasourceDTO) throws DEException {
+
+        platformBridge.resolvePlatformDatasource(datasourceDTO);
+
+        super.update(datasourceDTO);
+
+    }
+
+
+
+    @Override
+
+    public void updateDsPoolAfterCheckStatus(DatasourceDTO datasourceDTO) throws DEException {
+
+        platformBridge.resolvePlatformDatasource(datasourceDTO);
+
+        super.updateDsPoolAfterCheckStatus(datasourceDTO);
+
+    }
+
+
+
+    @Override
+
     public List<DatasetTableDTO> getTables(DatasourceRequest datasourceRequest) {
+
         Long platformDsId = resolvePlatformDsId(datasourceRequest);
+
         if (platformDsId == null) {
+
             return super.getTables(datasourceRequest);
+
         }
+
         String tableName = datasourceRequest.getTable() != null ? datasourceRequest.getTable() : null;
+
         List<Map<String, Object>> tables = metadataClient.listTables(platformDsId, tableName);
+
         List<DatasetTableDTO> result = new ArrayList<>();
+
         for (Map<String, Object> table : tables) {
+
             DatasetTableDTO dto = new DatasetTableDTO();
+
             String name = String.valueOf(table.getOrDefault("tableName", table.get("name")));
+
             dto.setTableName(name);
+
             dto.setName(name);
+
             dto.setType("db");
+
             result.add(dto);
+
         }
+
         return result;
+
     }
 
+
+
     @Override
+
     public List<TableField> fetchTableField(DatasourceRequest datasourceRequest) throws DEException {
+
         Long platformDsId = resolvePlatformDsId(datasourceRequest);
+
         if (platformDsId == null) {
+
             return super.fetchTableField(datasourceRequest);
+
         }
+
         String tableName = datasourceRequest.getTable();
+
         if (StringUtils.isBlank(tableName)) {
+
             DEException.throwException(Translator.get("i18n_check_datasource_connection"));
+
         }
+
         List<Map<String, Object>> columns = metadataClient.listColumns(platformDsId, tableName);
+
         List<TableField> fields = new ArrayList<>();
+
         for (Map<String, Object> column : columns) {
+
             TableField field = new TableField();
+
             String columnName = String.valueOf(column.get("name"));
+
             String description = String.valueOf(column.getOrDefault("description", columnName));
+
             field.setOriginName(columnName);
+
             field.setName(description);
+
             field.setFieldType(String.valueOf(column.getOrDefault("type", "VARCHAR")));
+
             Object primaryKey = column.get("primaryKey");
+
             field.setPrimaryKey(primaryKey instanceof Boolean b && b);
+
             fields.add(field);
+
         }
+
         return fields;
+
     }
+
+
+
+    @Override
+
+    public String rebuildSQL(String sql, SQLMeta sqlMeta, boolean crossDs, Map<Long, DatasourceSchemaDTO> dsMap) {
+
+        platformBridge.resolveExecBridgeConfigs(dsMap);
+
+        return super.rebuildSQL(sql, sqlMeta, crossDs, dsMap);
+
+    }
+
+
+
+    @Override
+
+    public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
+
+        platformBridge.resolveExecBridgeConfigs(dsMap);
+
+        ensureSchemasRegistered(dsMap);
+
+        return super.transSqlDialect(sql, dsMap);
+
+    }
+
+
+
+    @Override
+
+    public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
+
+        ensureDatasourceSchema(datasourceRequest);
+
+        return super.jdbcFetchResultField(datasourceRequest);
+
+    }
+
+
+
+    private void ensureDatasourceSchema(DatasourceRequest request) {
+
+        if (request == null || request.getDsList() == null || request.getDsList().isEmpty()) {
+
+            return;
+
+        }
+
+        platformBridge.resolveExecBridgeConfigs(request.getDsList());
+
+        ensureSchemasRegistered(request.getDsList());
+
+        DatasourceSchemaDTO value = request.getDsList().entrySet().iterator().next().getValue();
+
+        request.setDatasource(value);
+
+    }
+
+
+
+    private void ensureSchemasRegistered(Map<Long, DatasourceSchemaDTO> dsMap) {
+
+        if (dsMap == null || dsMap.isEmpty()) {
+
+            return;
+
+        }
+
+        for (DatasourceSchemaDTO ds : dsMap.values()) {
+
+            if (!platformBridge.isPlatformDatasource(ds.getConfiguration())) {
+
+                continue;
+
+            }
+
+            try {
+
+                if (StringUtils.isBlank(ds.getSchemaAlias())) {
+
+                    ds.setSchemaAlias(String.format(SQLConstants.SCHEMA, ds.getId()));
+
+                }
+
+                org.apache.calcite.jdbc.CalciteConnection calciteConnection = take().unwrap(
+
+                        org.apache.calcite.jdbc.CalciteConnection.class);
+
+                if (calciteConnection.getRootSchema().getSubSchema(ds.getSchemaAlias()) == null) {
+
+                    initConnection(Map.of(ds.getId(), ds));
+
+                }
+
+            } catch (Exception ex) {
+
+                DEException.throwException("平台数据源连接初始化失败 [" + ds.getName() + "]: " + ex.getMessage());
+
+            }
+
+        }
+
+    }
+
+
 
     private Long resolvePlatformDsId(DatasourceRequest request) {
+
         if (request == null || request.getDatasource() == null) {
+
             return null;
+
         }
+
         return platformBridge.extractPlatformDsId(request.getDatasource().getConfiguration());
+
     }
 
-    @Override
-    public String rebuildSQL(String sql, SQLMeta sqlMeta, boolean crossDs, Map<Long, DatasourceSchemaDTO> dsMap) {
-        platformBridge.resolveExecBridgeConfigs(dsMap);
-        return super.rebuildSQL(sql, sqlMeta, crossDs, dsMap);
-    }
-
-    @Override
-    public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
-        platformBridge.resolveExecBridgeConfigs(dsMap);
-        return super.transSqlDialect(sql, dsMap);
-    }
 }
+
+

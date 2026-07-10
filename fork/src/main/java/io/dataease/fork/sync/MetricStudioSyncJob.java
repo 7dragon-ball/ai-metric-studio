@@ -1,8 +1,10 @@
 package io.dataease.fork.sync;
 
+import io.dataease.fork.config.ForkProperties;
 import io.dataease.fork.context.DataPermissionContext;
 import io.dataease.fork.context.ForkRequestContext;
 import io.dataease.utils.CommonBeanFactory;
+import org.apache.commons.lang3.StringUtils;
 import io.dataease.utils.LogUtil;
 import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
@@ -24,7 +26,9 @@ public class MetricStudioSyncJob implements Job {
             LogUtil.error("MetricStudioSyncJob: DatasetSyncService not found");
             return;
         }
-        ForkRequestContext.setTenantId("system");
+        ForkProperties forkProperties = CommonBeanFactory.getBean(ForkProperties.class);
+        String tenantId = forkProperties != null ? forkProperties.getDefaultTenantId() : "1";
+        ForkRequestContext.setTenantId(StringUtils.defaultIfBlank(tenantId, "1"));
         DataPermissionContext.disableFilter();
         try {
             syncService.runSync(datasetId, "cron");

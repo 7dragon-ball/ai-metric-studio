@@ -12,6 +12,8 @@ public class ForkProperties {
     private int materializeInsertBatchSize = 2_000;
     private String defaultTenantId = "1";
     private long defaultOid = 1L;
+    /** exec-bridge JDBC 参数短缓存（秒），0 表示禁用 */
+    private long execBridgeCacheTtlSeconds = 60;
     private Swagger swagger = new Swagger();
 
     public Swagger getSwagger() {
@@ -88,6 +90,14 @@ public class ForkProperties {
 
     public void setDefaultOid(long defaultOid) {
         this.defaultOid = defaultOid;
+    }
+
+    public long getExecBridgeCacheTtlSeconds() {
+        return execBridgeCacheTtlSeconds;
+    }
+
+    public void setExecBridgeCacheTtlSeconds(long execBridgeCacheTtlSeconds) {
+        this.execBridgeCacheTtlSeconds = execBridgeCacheTtlSeconds;
     }
 
     public static class Platform {

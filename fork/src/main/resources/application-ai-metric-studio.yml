@@ -33,6 +33,7 @@ ms:
   materialize-insert-batch-size: ${MS_MATERIALIZE_INSERT_BATCH_SIZE:2000}
   default-tenant-id: ${MS_DEFAULT_TENANT_ID:1}
   default-oid: ${MS_DEFAULT_OID:1}
+  exec-bridge-cache-ttl-seconds: ${MS_EXEC_BRIDGE_CACHE_TTL_SECONDS:60}
   swagger:
     enabled: ${MS_SWAGGER_ENABLED:false}
 
