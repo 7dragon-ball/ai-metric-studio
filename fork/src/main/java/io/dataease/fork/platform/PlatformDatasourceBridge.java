@@ -36,6 +36,10 @@ import java.util.Map;
 
 import java.util.concurrent.ConcurrentHashMap;
 
+import java.util.regex.Matcher;
+
+import java.util.regex.Pattern;
+
 import org.apache.commons.lang3.StringUtils;
 
 import org.springframework.stereotype.Component;
@@ -75,6 +79,9 @@ public class PlatformDatasourceBridge {
     private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {
 
     }.getType();
+
+    private static final Pattern PLATFORM_DS_ID_PATTERN = Pattern.compile(
+            "\"platformDsId\"\\s*:\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
 
 
 
@@ -240,23 +247,37 @@ public class PlatformDatasourceBridge {
 
         }
 
-        Map<String, Object> config = gson.fromJson(configuration, MAP_TYPE);
-
-        if (config == null || config.get(PLATFORM_DS_ID) == null) {
-
-            return null;
-
-        }
-
         try {
 
-            return Long.parseLong(String.valueOf(config.get(PLATFORM_DS_ID)));
+            Map<String, Object> config = gson.fromJson(configuration, MAP_TYPE);
 
-        } catch (NumberFormatException ex) {
+            if (config != null) {
 
-            return null;
+                Long parsed = parsePlatformDsIdValue(config.get(PLATFORM_DS_ID));
+
+                if (parsed != null) {
+
+                    return parsed;
+
+                }
+
+            }
+
+        } catch (Exception ignored) {
+
+            // fall through to regex
 
         }
+
+        Matcher matcher = PLATFORM_DS_ID_PATTERN.matcher(configuration);
+
+        if (matcher.find()) {
+
+            return Long.parseLong(matcher.group(1));
+
+        }
+
+        return null;
 
     }
 
@@ -265,6 +286,48 @@ public class PlatformDatasourceBridge {
     public boolean isPlatformDatasource(String configuration) {
 
         return extractPlatformDsId(configuration) != null;
+
+    }
+
+
+
+    public boolean isPlatformMappedDatasource(String name, String configuration) {
+
+        if (extractPlatformDsId(configuration) != null) {
+
+            return true;
+
+        }
+
+        return StringUtils.isNotBlank(name) && name.matches("platform-\\d+");
+
+    }
+
+
+
+    private Long parsePlatformDsIdValue(Object value) {
+
+        if (value == null) {
+
+            return null;
+
+        }
+
+        if (value instanceof Number number) {
+
+            return number.longValue();
+
+        }
+
+        try {
+
+            return Long.parseLong(String.valueOf(value).trim());
+
+        } catch (NumberFormatException ex) {
+
+            return null;
+
+        }
 
     }
 

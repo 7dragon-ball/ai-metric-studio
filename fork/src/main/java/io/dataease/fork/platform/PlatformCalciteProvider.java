@@ -140,7 +140,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
         for (CoreDatasource coreDatasource : coreDatasources) {
 
-            if (platformBridge.isPlatformDatasource(coreDatasource.getConfiguration())) {
+            if (platformBridge.isPlatformMappedDatasource(coreDatasource.getName(), coreDatasource.getConfiguration())) {
 
                 LogUtil.info("Defer platform datasource pool warmup: " + coreDatasource.getName());
 
@@ -374,7 +374,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
         for (DatasourceSchemaDTO ds : dsMap.values()) {
 
-            if (!platformBridge.isPlatformDatasource(ds.getConfiguration())) {
+            if (!platformBridge.isPlatformMappedDatasource(ds.getName(), ds.getConfiguration())) {
 
                 continue;
 
