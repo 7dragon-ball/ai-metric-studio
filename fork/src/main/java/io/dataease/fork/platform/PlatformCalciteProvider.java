@@ -54,21 +54,15 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 
-import org.springframework.context.annotation.Primary;
-
-import org.springframework.stereotype.Component;
-
 
 
 /**
 
  * 覆盖 calciteProvider：所有 Calcite 执行前经 {@link PlatformDatasourceBridge} 解析 exec-bridge。
 
+ * Bean 由 {@link io.dataease.fork.config.ForkAutoConfiguration} 显式注册。
+
  */
-
-@Primary
-
-@Component("calciteProvider")
 
 public class PlatformCalciteProvider extends CalciteProvider {
 
@@ -97,6 +91,8 @@ public class PlatformCalciteProvider extends CalciteProvider {
         this.platformBridge = platformBridge;
 
         this.metadataClient = metadataClient;
+
+        LogUtil.info("PlatformCalciteProvider initialized");
 
     }
 

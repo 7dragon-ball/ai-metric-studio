@@ -9,6 +9,7 @@ import io.dataease.datasource.server.DatasourceServer;
 import io.dataease.datasource.server.DatasourceTaskServer;
 import io.dataease.system.dao.auto.entity.CoreSysSetting;
 import io.dataease.system.manage.SysParameterManage;
+import io.dataease.utils.LogUtil;
 import jakarta.annotation.Resource;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -45,6 +46,7 @@ public class DataSourceInitStartListener implements ApplicationListener<Applicat
             e.printStackTrace();
         }
         try {
+            LogUtil.info("Calcite provider bean: " + calciteProvider.getClass().getName());
             calciteProvider.initConnectionPool();
         } catch (Exception e) {
             e.printStackTrace();

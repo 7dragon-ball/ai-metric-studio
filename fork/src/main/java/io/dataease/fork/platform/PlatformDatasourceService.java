@@ -3,10 +3,7 @@ package io.dataease.fork.platform;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.dataease.datasource.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.dao.auto.mapper.CoreDatasourceMapper;
-import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.exception.DEException;
-import io.dataease.extensions.datasource.dto.DatasourceDTO;
-import io.dataease.utils.BeanUtils;
 import io.dataease.utils.IDUtils;
 import io.dataease.utils.JsonUtil;
 import java.util.HashMap;
@@ -22,19 +19,16 @@ public class PlatformDatasourceService {
     private final PlatformJdbcBridgeClient jdbcBridgeClient;
     private final PlatformDatasourceBridge platformBridge;
     private final PlatformMetadataClient metadataClient;
-    private final CalciteProvider calciteProvider;
 
     public PlatformDatasourceService(
             CoreDatasourceMapper coreDatasourceMapper,
             PlatformJdbcBridgeClient jdbcBridgeClient,
             PlatformDatasourceBridge platformBridge,
-            PlatformMetadataClient metadataClient,
-            CalciteProvider calciteProvider) {
+            PlatformMetadataClient metadataClient) {
         this.coreDatasourceMapper = coreDatasourceMapper;
         this.jdbcBridgeClient = jdbcBridgeClient;
         this.platformBridge = platformBridge;
         this.metadataClient = metadataClient;
-        this.calciteProvider = calciteProvider;
     }
 
     public Map<String, Object> bindPlatformDatasource(Long platformDsId, String displayName) {
@@ -66,10 +60,6 @@ public class PlatformDatasourceService {
         datasource.setCreateBy(StringUtils.defaultIfBlank(io.dataease.fork.context.ForkRequestContext.getUsername(), "system"));
         datasource.setStatus("Success");
         coreDatasourceMapper.insert(datasource);
-
-        DatasourceDTO datasourceDTO = new DatasourceDTO();
-        BeanUtils.copyBean(datasourceDTO, datasource);
-        calciteProvider.update(datasourceDTO);
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", String.valueOf(datasource.getId()));
