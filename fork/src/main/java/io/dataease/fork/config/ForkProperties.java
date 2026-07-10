@@ -26,6 +26,14 @@ public class ForkProperties {
         return swagger != null && swagger.isEnabled();
     }
 
+    /** 兼容环境变量 MS_SWAGGER_ENABLED → ms.swagger-enabled（Spring 扁平绑定） */
+    public void setSwaggerEnabled(boolean enabled) {
+        if (this.swagger == null) {
+            this.swagger = new Swagger();
+        }
+        this.swagger.setEnabled(enabled);
+    }
+
     public Platform getPlatform() {
         return platform;
     }
