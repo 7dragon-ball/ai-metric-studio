@@ -112,12 +112,6 @@ public class PlatformHttpClient {
         if (query != null) {
             mergedQuery.putAll(query);
         }
-        if (!mergedQuery.containsKey("tenant_id")) {
-            String tenantId = io.dataease.fork.context.ForkRequestContext.getTenantId();
-            if (StringUtils.isNotBlank(tenantId)) {
-                mergedQuery.put("tenant_id", tenantId);
-            }
-        }
         String base = StringUtils.removeEnd(properties.getPlatform().getUrl(), "/");
         String normalizedPath = normalizeInnerPath(path);
         UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(base).path(normalizedPath);

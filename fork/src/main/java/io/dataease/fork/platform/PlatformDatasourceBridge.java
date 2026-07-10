@@ -39,7 +39,7 @@ public class PlatformDatasourceBridge {
             if (platformDsId == null) {
                 continue;
             }
-            Map<String, Object> bridge = jdbcBridgeClient.getExecBridge(platformDsId, ForkRequestContext.getTenantId());
+            Map<String, Object> bridge = jdbcBridgeClient.getExecBridge(platformDsId, null);
             applyBridge(ds, platformDsId, bridge);
         }
     }

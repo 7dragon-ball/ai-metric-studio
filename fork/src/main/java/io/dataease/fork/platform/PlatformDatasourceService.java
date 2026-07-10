@@ -45,11 +45,12 @@ public class PlatformDatasourceService {
             return result;
         }
 
-        Map<String, Object> bridge = jdbcBridgeClient.getExecBridge(platformDsId, io.dataease.fork.context.ForkRequestContext.getTenantId());
+        Map<String, Object> bridge = jdbcBridgeClient.getExecBridge(platformDsId, null);
         String calciteType = platformBridge.mapPlatformDbTypeToCalcite(String.valueOf(bridge.get("dbType")));
 
         CoreDatasource datasource = new CoreDatasource();
         datasource.setId(IDUtils.snowID());
+        datasource.setPid(0L);
         datasource.setName(StringUtils.defaultIfBlank(displayName, "platform-" + platformDsId));
         datasource.setType(calciteType);
         datasource.setConfiguration(JsonUtil.toJSONString(platformBridge.buildStoredConfiguration(platformDsId)).toString());
