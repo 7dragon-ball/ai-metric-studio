@@ -29,8 +29,10 @@ public class ForkAutoConfiguration {
     @Primary
     public CalciteProvider calciteProvider(
             PlatformDatasourceBridge platformBridge,
-            PlatformMetadataClient metadataClient) {
+            PlatformMetadataClient metadataClient,
+            io.dataease.datasource.manage.EngineManage engineManage,
+            io.dataease.utils.CommonThreadPool commonThreadPool) {
         LogUtil.info("ForkAutoConfiguration: register PlatformCalciteProvider as calciteProvider");
-        return new PlatformCalciteProvider(platformBridge, metadataClient);
+        return new PlatformCalciteProvider(platformBridge, metadataClient, engineManage, commonThreadPool);
     }
 }

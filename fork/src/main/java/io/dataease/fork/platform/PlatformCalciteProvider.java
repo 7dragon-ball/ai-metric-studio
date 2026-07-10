@@ -34,8 +34,6 @@ import io.dataease.utils.CommonThreadPool;
 
 import io.dataease.utils.LogUtil;
 
-import jakarta.annotation.Resource;
-
 import java.sql.Connection;
 
 import java.sql.SQLException;
@@ -72,25 +70,25 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
     private final PlatformMetadataClient metadataClient;
 
+    private final EngineManage engineManage;
 
-
-    @Resource
-
-    private EngineManage engineManage;
-
-
-
-    @Resource
-
-    private CommonThreadPool commonThreadPool;
+    private final CommonThreadPool commonThreadPool;
 
 
 
-    public PlatformCalciteProvider(PlatformDatasourceBridge platformBridge, PlatformMetadataClient metadataClient) {
+    public PlatformCalciteProvider(
+            PlatformDatasourceBridge platformBridge,
+            PlatformMetadataClient metadataClient,
+            EngineManage engineManage,
+            CommonThreadPool commonThreadPool) {
 
         this.platformBridge = platformBridge;
 
         this.metadataClient = metadataClient;
+
+        this.engineManage = engineManage;
+
+        this.commonThreadPool = commonThreadPool;
 
         LogUtil.info("PlatformCalciteProvider initialized");
 
