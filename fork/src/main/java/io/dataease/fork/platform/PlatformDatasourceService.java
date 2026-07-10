@@ -38,7 +38,7 @@ public class PlatformDatasourceService {
         CoreDatasource existing = findByPlatformDsId(platformDsId);
         if (existing != null) {
             Map<String, Object> result = new HashMap<>();
-            result.put("id", existing.getId());
+            result.put("id", String.valueOf(existing.getId()));
             result.put("platformDsId", platformDsId);
             result.put("name", existing.getName());
             result.put("type", existing.getType());
@@ -61,7 +61,7 @@ public class PlatformDatasourceService {
         coreDatasourceMapper.insert(datasource);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("id", datasource.getId());
+        result.put("id", String.valueOf(datasource.getId()));
         result.put("platformDsId", platformDsId);
         result.put("name", datasource.getName());
         result.put("type", datasource.getType());
