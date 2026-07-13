@@ -54,6 +54,8 @@ import java.util.Map;
 
 import java.util.stream.Collectors;
 
+import org.apache.calcite.jdbc.CalciteConnection;
+import org.apache.calcite.schema.SchemaPlus;
 import org.apache.commons.lang3.StringUtils;
 
 import org.springframework.context.annotation.Primary;
@@ -87,6 +89,11 @@ public class PlatformCalciteProvider extends CalciteProvider {
     @Resource
 
     private CommonThreadPool commonThreadPool;
+
+
+
+    private static final long SCHEMA_REGISTER_TIMEOUT_MS = 15_000L;
+    private static final long SCHEMA_REGISTER_POLL_MS = 50L;
 
 
 
@@ -427,23 +434,55 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
                 }
 
-                org.apache.calcite.jdbc.CalciteConnection calciteConnection = take().unwrap(
-
-                        org.apache.calcite.jdbc.CalciteConnection.class);
+                CalciteConnection calciteConnection = take().unwrap(CalciteConnection.class);
 
                 if (calciteConnection.getRootSchema().getSubSchema(ds.getSchemaAlias()) == null) {
 
                     initConnection(Map.of(ds.getId(), ds));
 
+                    waitForSchemaRegistered(ds.getSchemaAlias(), ds.getName());
+
                 }
+
+            } catch (DEException ex) {
+
+                throw ex;
 
             } catch (Exception ex) {
 
-                LogUtil.warn("Skip platform schema registration [" + ds.getName() + "]: " + ex.getMessage());
+                LogUtil.error("Platform schema registration failed [" + ds.getName() + "]", ex);
+
+                DEException.throwException(Translator.get("i18n_check_datasource_connection") + ": " + ex.getMessage());
 
             }
 
         }
+
+    }
+
+
+
+    private void waitForSchemaRegistered(String schemaAlias, String dsName) throws InterruptedException {
+
+        long deadline = System.currentTimeMillis() + SCHEMA_REGISTER_TIMEOUT_MS;
+
+        while (System.currentTimeMillis() < deadline) {
+
+            SchemaPlus root = take().unwrap(CalciteConnection.class).getRootSchema();
+
+            if (root.getSubSchema(schemaAlias) != null) {
+
+                return;
+
+            }
+
+            Thread.sleep(SCHEMA_REGISTER_POLL_MS);
+
+        }
+
+        DEException.throwException(
+
+                Translator.get("i18n_check_datasource_connection") + " (schema not registered: " + dsName + ")");
 
     }
 

@@ -79,23 +79,30 @@ public class CalciteProvider extends Provider {
     public void init() throws Exception {
         try {
             String jarPath = FILE_PATH;
-            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-            extendedJdbcClassLoader = new ExtendedJdbcClassLoader(new URL[]{new File(jarPath).toURI().toURL()}, classLoader);
             File file = new File(jarPath);
+            if (!file.exists() || !file.isDirectory()) {
+                LogUtil.warn("JDBC driver directory not found: " + jarPath);
+                return;
+            }
+            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+            extendedJdbcClassLoader = new ExtendedJdbcClassLoader(new URL[]{file.toURI().toURL()}, classLoader);
             File[] array = file.listFiles();
-            Optional.ofNullable(array).ifPresent(files -> {
-                for (File tmp : array) {
-                    if (tmp.getName().endsWith(".jar")) {
-                        try {
-                            extendedJdbcClassLoader.addFile(tmp);
-                        } catch (IOException e) {
-                            e.printStackTrace();
-                        }
+            if (array == null || array.length == 0) {
+                LogUtil.warn("JDBC driver directory is empty: " + jarPath);
+                return;
+            }
+            for (File tmp : array) {
+                if (tmp.getName().endsWith(".jar")) {
+                    try {
+                        extendedJdbcClassLoader.addFile(tmp);
+                        LogUtil.info("Loaded JDBC driver: " + tmp.getName());
+                    } catch (IOException e) {
+                        LogUtil.error("Failed to load JDBC driver: " + tmp.getName(), e);
                     }
                 }
-            });
+            }
         } catch (Exception e) {
-
+            LogUtil.error("Failed to initialize JDBC driver classloader", e);
         }
     }
 
@@ -994,8 +1001,10 @@ public class CalciteProvider extends Provider {
             try {
                 Driver driver = (Driver) extendedJdbcClassLoader.loadClass(driverClass).newInstance();
                 DriverManager.registerDriver(new DriverShim(driver));
+            } catch (ClassNotFoundException e) {
+                LogUtil.warn("JDBC driver class not found in classloader: " + driverClass);
             } catch (Exception e) {
-                e.printStackTrace();
+                LogUtil.error("Failed to register JDBC driver: " + driverClass, e);
             }
         }
     }

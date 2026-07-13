@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import io.dataease.utils.LogUtil;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -66,7 +67,11 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
     public Map<String, Object> previewSql(PreviewSqlDTO dto) throws DEException {
         Map<String, Object> map = super.previewSql(dto);
         if (map != null) {
-            enrichPreviewSqlFields(dto, map);
+            try {
+                enrichPreviewSqlFields(dto, map);
+            } catch (Exception ex) {
+                LogUtil.warn("Skip preview field description enrichment: " + ex.getMessage());
+            }
         }
         return map;
     }
