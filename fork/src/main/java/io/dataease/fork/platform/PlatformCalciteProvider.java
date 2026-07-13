@@ -434,9 +434,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
                 }
 
-                CalciteConnection calciteConnection = take().unwrap(CalciteConnection.class);
-
-                if (calciteConnection.getRootSchema().getSubSchema(ds.getSchemaAlias()) == null) {
+                if (getRootSchema().getSubSchema(ds.getSchemaAlias()) == null) {
 
                     initConnection(Map.of(ds.getId(), ds));
 
@@ -462,28 +460,30 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
 
 
-    private void waitForSchemaRegistered(String schemaAlias, String dsName) throws InterruptedException {
-
-        long deadline = System.currentTimeMillis() + SCHEMA_REGISTER_TIMEOUT_MS;
-
-        while (System.currentTimeMillis() < deadline) {
-
-            SchemaPlus root = take().unwrap(CalciteConnection.class).getRootSchema();
-
-            if (root.getSubSchema(schemaAlias) != null) {
-
-                return;
-
-            }
-
-            Thread.sleep(SCHEMA_REGISTER_POLL_MS);
-
+    private SchemaPlus getRootSchema() {
+        try {
+            return take().unwrap(CalciteConnection.class).getRootSchema();
+        } catch (SQLException ex) {
+            DEException.throwException(Translator.get("i18n_check_datasource_connection") + ": " + ex.getMessage());
+            return null;
         }
+    }
 
+    private void waitForSchemaRegistered(String schemaAlias, String dsName) {
+        long deadline = System.currentTimeMillis() + SCHEMA_REGISTER_TIMEOUT_MS;
+        while (System.currentTimeMillis() < deadline) {
+            if (getRootSchema().getSubSchema(schemaAlias) != null) {
+                return;
+            }
+            try {
+                Thread.sleep(SCHEMA_REGISTER_POLL_MS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                DEException.throwException(Translator.get("i18n_check_datasource_connection") + ": interrupted");
+            }
+        }
         DEException.throwException(
-
                 Translator.get("i18n_check_datasource_connection") + " (schema not registered: " + dsName + ")");
-
     }
 
 
