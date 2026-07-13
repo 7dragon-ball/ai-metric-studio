@@ -78,7 +78,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
     private final PlatformDatasourceBridge platformBridge;
 
-    private final PlatformMetadataClient metadataClient;
+    private final PlatformHttpClient platformHttp;
 
     @Resource
 
@@ -90,11 +90,11 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
 
 
-    public PlatformCalciteProvider(PlatformDatasourceBridge platformBridge, PlatformMetadataClient metadataClient) {
+    public PlatformCalciteProvider(PlatformDatasourceBridge platformBridge, PlatformHttpClient platformHttp) {
 
         this.platformBridge = platformBridge;
 
-        this.metadataClient = metadataClient;
+        this.platformHttp = platformHttp;
 
         LogUtil.info("PlatformCalciteProvider initialized");
 
@@ -186,7 +186,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
     public String checkStatus(DatasourceRequest datasourceRequest) throws Exception {
         Long platformDsId = resolvePlatformDsId(datasourceRequest);
         if (platformDsId != null) {
-            metadataClient.checkHealth(platformDsId);
+            platformHttp.checkDatasourceHealth(platformDsId);
             return "Success";
         }
         return super.checkStatus(datasourceRequest);
@@ -230,7 +230,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
         String tableName = datasourceRequest.getTable() != null ? datasourceRequest.getTable() : null;
 
-        List<Map<String, Object>> tables = metadataClient.listTables(platformDsId, tableName);
+        List<Map<String, Object>> tables = platformHttp.listTables(platformDsId, tableName);
 
         List<DatasetTableDTO> result = new ArrayList<>();
 
@@ -280,7 +280,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
         }
 
-        List<Map<String, Object>> columns = metadataClient.listColumns(platformDsId, tableName);
+        List<Map<String, Object>> columns = platformHttp.listColumns(platformDsId, tableName);
 
         List<TableField> fields = new ArrayList<>();
 
@@ -335,21 +335,14 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
 
     @Override
-
     public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
-
         platformBridge.resolveExecBridgeConfigs(dsMap);
-
         if (!containsPlatformDatasource(dsMap)) {
-
             return super.transSqlDialect(sql, dsMap);
-
         }
-
         ensureSchemasRegistered(dsMap);
-
-        return super.transSqlDialect(sql, dsMap);
-
+        // 平台数据源不做 JDBC 方言转换（连接池懒加载，super 会因无连接报「请检查数据源的有效性」）
+        return sql;
     }
 
 

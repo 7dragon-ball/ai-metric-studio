@@ -2,8 +2,9 @@ package io.dataease.fork.platform;
 
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
-import io.dataease.fork.config.ForkProperties;
 import io.dataease.fork.auth.ForkInnerAuth;
+import io.dataease.fork.config.ForkProperties;
+import io.dataease.fork.context.ForkRequestContext;
 import java.lang.reflect.Type;
 import java.util.Collections;
 import java.util.HashMap;
@@ -20,6 +21,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
+/**
+ * 平台 Inner API 统一 HTTP 客户端（exec-bridge / 元数据 / 主题集）。
+ */
 @Component
 public class PlatformHttpClient {
 
@@ -150,5 +154,82 @@ public class PlatformHttpClient {
         headers.setAccept(MediaType.parseMediaTypes("application/json"));
         headers.set(ForkInnerAuth.INNER_SECRET_HEADER, ForkInnerAuth.INNER_SECRET);
         return headers;
+    }
+
+    // --- exec-bridge ---
+
+    /** {@code tenantId} 为 null 时不按平台租户过滤（Metric bind 只存 platformDsId）。 */
+    public Map<String, Object> getExecBridge(Long datasourceId, String tenantId) {
+        Map<String, String> query = new HashMap<>();
+        if (tenantId != null) {
+            query.put("tenant_id", tenantId);
+        }
+        return getMap("/inner/db_config/" + datasourceId + "/exec-bridge", query);
+    }
+
+    // --- 数据源元数据 ---
+
+    public List<Map<String, Object>> listTables(Long datasourceId, String tableName) {
+        Map<String, String> query = new HashMap<>();
+        if (StringUtils.isNotBlank(tableName)) {
+            query.put("tableName", tableName);
+        }
+        return getList("/inner/db_config/" + datasourceId + "/ds/tables", query);
+    }
+
+    public List<Map<String, Object>> listColumns(Long datasourceId, String tableName) {
+        Map<String, String> query = new HashMap<>();
+        query.put("tableName", tableName);
+        return getList("/inner/db_config/" + datasourceId + "/ds/columns", query);
+    }
+
+    public void checkDatasourceHealth(Long datasourceId) {
+        getMap("/inner/db_config/" + datasourceId + "/ds/health", new HashMap<>());
+    }
+
+    // --- 主题集 ---
+
+    public Map<String, Object> registerTopicSet(
+            String datasetId,
+            Long topicSetId,
+            String tableName,
+            List<Map<String, Object>> fields,
+            String duckdbSchema,
+            String displayName,
+            String description) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("dataset_id", datasetId);
+        body.put("topic_set_id", topicSetId);
+        body.put("table_name", tableName);
+        body.put("fields", fields);
+        body.put("duckdb_schema", duckdbSchema);
+        body.put("display_name", displayName);
+        body.put("description", description);
+        body.put("tenant_id", ForkRequestContext.getTenantId());
+        body.put("creator", ForkRequestContext.getUsername() != null ? ForkRequestContext.getUsername() : "system");
+        return postMap("/inner/metric-studio/topic-set/register", body);
+    }
+
+    public Map<String, Object> unregisterTopicSet(String datasetId) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("dataset_id", datasetId);
+        body.put("tenant_id", ForkRequestContext.getTenantId());
+        return postMap("/inner/metric-studio/topic-set/unregister", body);
+    }
+
+    public Map<String, Object> topicSetSyncDone(Long topicSetDsId, String tableName, Long rowCount, String error) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("topic_set_ds_id", topicSetDsId);
+        body.put("table_name", tableName);
+        body.put("tenant_id", ForkRequestContext.getTenantId());
+        body.put("row_count", rowCount);
+        body.put("error", error);
+        return postMap("/inner/metric-studio/topic-set/sync-done", body);
+    }
+
+    public List<Map<String, Object>> listTopicSets() {
+        Map<String, String> query = new HashMap<>();
+        query.put("tenant_id", ForkRequestContext.getTenantId());
+        return getList("/inner/metric-studio/topic-set/list", query);
     }
 }

@@ -28,7 +28,7 @@ import org.springframework.stereotype.Component;
 /**
  * 平台映射数据源：DB 表字段元数据走 ai-platform inner API，不经过 Calcite/SQL 方言转换。
  */
-@Component
+@Component("datasetDataManage")
 @Primary
 public class PlatformDatasetDataManage extends DatasetDataManage {
 

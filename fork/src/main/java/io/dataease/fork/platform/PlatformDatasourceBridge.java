@@ -12,8 +12,6 @@ import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 
 import io.dataease.fork.config.ForkProperties;
 
-import io.dataease.fork.context.ForkRequestContext;
-
 import io.dataease.utils.BeanUtils;
 
 import io.dataease.utils.JsonUtil;
@@ -63,7 +61,7 @@ public class PlatformDatasourceBridge {
 
 
 
-    private final PlatformJdbcBridgeClient jdbcBridgeClient;
+    private final PlatformHttpClient platformHttp;
 
     private final ForkProperties forkProperties;
 
@@ -73,9 +71,9 @@ public class PlatformDatasourceBridge {
 
 
 
-    public PlatformDatasourceBridge(PlatformJdbcBridgeClient jdbcBridgeClient, ForkProperties forkProperties) {
+    public PlatformDatasourceBridge(PlatformHttpClient platformHttp, ForkProperties forkProperties) {
 
-        this.jdbcBridgeClient = jdbcBridgeClient;
+        this.platformHttp = platformHttp;
 
         this.forkProperties = forkProperties;
 
@@ -292,7 +290,7 @@ public class PlatformDatasourceBridge {
 
         }
 
-        Map<String, Object> bridge = jdbcBridgeClient.getExecBridge(platformDsId, null);
+        Map<String, Object> bridge = platformHttp.getExecBridge(platformDsId, null);
 
         if (ttlMs > 0L && bridge != null && !bridge.isEmpty()) {
 

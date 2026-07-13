@@ -5,7 +5,7 @@ import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.dataset.manage.DatasetGroupManage;
 import io.dataease.exception.DEException;
 import io.dataease.fork.config.ForkProperties;
-import io.dataease.fork.platform.PlatformTopicSetClient;
+import io.dataease.fork.platform.PlatformHttpClient;
 import io.dataease.fork.sync.DatasetSyncService;
 import java.util.HashMap;
 import java.util.Map;
@@ -25,7 +25,7 @@ public class DatasetPublishService {
     private final DatasetDataManage datasetDataManage;
     private final DuckDbMaterializer duckDbMaterializer;
     private final DatasetPublishRepository publishRepository;
-    private final PlatformTopicSetClient topicSetClient;
+    private final PlatformHttpClient platformHttp;
     private final ForkProperties forkProperties;
     private final DatasetSyncService datasetSyncService;
 
@@ -34,14 +34,14 @@ public class DatasetPublishService {
             DatasetDataManage datasetDataManage,
             DuckDbMaterializer duckDbMaterializer,
             DatasetPublishRepository publishRepository,
-            PlatformTopicSetClient topicSetClient,
+            PlatformHttpClient platformHttp,
             ForkProperties forkProperties,
             DatasetSyncService datasetSyncService) {
         this.datasetGroupManage = datasetGroupManage;
         this.datasetDataManage = datasetDataManage;
         this.duckDbMaterializer = duckDbMaterializer;
         this.publishRepository = publishRepository;
-        this.topicSetClient = topicSetClient;
+        this.platformHttp = platformHttp;
         this.forkProperties = forkProperties;
         this.datasetSyncService = datasetSyncService;
     }
@@ -60,7 +60,7 @@ public class DatasetPublishService {
         Long topicSetDsId = null;
         String schema = "main";
         try {
-            registerResult = topicSetClient.register(
+            registerResult = platformHttp.registerTopicSet(
                     String.valueOf(datasetId),
                     topicSetId,
                     tableName,
@@ -86,7 +86,7 @@ public class DatasetPublishService {
                     forkProperties.getMaterializeMaxRows());
 
             publishRepository.updatePublishMeta(datasetId, "published", tableName, topicSetDsId, schema);
-            topicSetClient.syncDone(topicSetDsId, tableName, rowCount, null);
+            platformHttp.topicSetSyncDone(topicSetDsId, tableName, rowCount, null);
             datasetSyncService.refreshScheduleFromConfig(datasetId);
 
             Map<String, Object> result = new HashMap<>();
@@ -124,7 +124,7 @@ public class DatasetPublishService {
         if (StringUtils.isNotBlank(tableName) && !"null".equals(tableName)) {
             duckDbMaterializer.dropTable(schema, tableName);
         }
-        topicSetClient.unregister(String.valueOf(datasetId));
+        platformHttp.unregisterTopicSet(String.valueOf(datasetId));
         datasetSyncService.disableSchedule(datasetId);
         publishRepository.clearPublishMeta(datasetId);
         return Map.of("datasetId", datasetId, "publishStatus", "unpublished");
@@ -156,7 +156,7 @@ public class DatasetPublishService {
         if (topicSetId != null) {
             Map<String, Object> preview = datasetDataManage.previewDataWithLimit(
                     dataset, 0, forkProperties.getMaterializePageSize(), false, true);
-            Map<String, Object> registerResult = topicSetClient.register(
+            Map<String, Object> registerResult = platformHttp.registerTopicSet(
                     String.valueOf(datasetId),
                     topicSetId,
                     tableName,
@@ -174,7 +174,7 @@ public class DatasetPublishService {
         }
 
         publishRepository.updatePublishMeta(datasetId, "published", tableName, topicSetDsId, schema);
-        topicSetClient.syncDone(topicSetDsId, tableName, rowCount, null);
+        platformHttp.topicSetSyncDone(topicSetDsId, tableName, rowCount, null);
         datasetSyncService.refreshScheduleFromConfig(datasetId);
 
         Map<String, Object> result = new HashMap<>();
@@ -189,7 +189,7 @@ public class DatasetPublishService {
 
     private void rollbackPublish(String datasetId, String schema, String tableName, Long topicSetDsId) {
         try {
-            topicSetClient.unregister(datasetId);
+            platformHttp.unregisterTopicSet(datasetId);
         } catch (Exception ex) {
             log.warn("rollback unregister failed, datasetId={}: {}", datasetId, ex.getMessage());
         }
@@ -202,7 +202,7 @@ public class DatasetPublishService {
         }
         if (topicSetDsId != null) {
             try {
-                topicSetClient.syncDone(topicSetDsId, tableName, null, "publish failed");
+                platformHttp.topicSetSyncDone(topicSetDsId, tableName, null, "publish failed");
             } catch (Exception ex) {
                 log.warn("rollback syncDone failed, topicSetDsId={}: {}", topicSetDsId, ex.getMessage());
             }

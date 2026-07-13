@@ -17,21 +17,21 @@ import org.springframework.web.bind.annotation.RestController;
 public class PlatformProxyController {
 
     private final PlatformDatasourceService datasourceService;
-    private final PlatformTopicSetClient topicSetClient;
+    private final PlatformHttpClient platformHttp;
     private final DatasetPublishRepository publishRepository;
 
     public PlatformProxyController(
             PlatformDatasourceService datasourceService,
-            PlatformTopicSetClient topicSetClient,
+            PlatformHttpClient platformHttp,
             DatasetPublishRepository publishRepository) {
         this.datasourceService = datasourceService;
-        this.topicSetClient = topicSetClient;
+        this.platformHttp = platformHttp;
         this.publishRepository = publishRepository;
     }
 
     @GetMapping("/topic-sets")
     public List<Map<String, Object>> listTopicSets() {
-        return topicSetClient.listTopicSets();
+        return platformHttp.listTopicSets();
     }
 
     @PostMapping("/datasources/bind")

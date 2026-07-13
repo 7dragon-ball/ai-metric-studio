@@ -11,7 +11,7 @@ import io.dataease.dataset.manage.DatasetGroupManage;
 import io.dataease.exception.DEException;
 import io.dataease.fork.config.ForkProperties;
 
-import io.dataease.fork.platform.PlatformTopicSetClient;
+import io.dataease.fork.platform.PlatformHttpClient;
 
 import io.dataease.fork.publish.DatasetPublishRepository;
 
@@ -45,7 +45,7 @@ public class DatasetSyncService {
 
     private final DatasetPublishRepository publishRepository;
 
-    private final PlatformTopicSetClient topicSetClient;
+    private final PlatformHttpClient platformHttp;
 
     private final DatasetSyncScheduleRegistrar scheduleRegistrar;
 
@@ -65,7 +65,7 @@ public class DatasetSyncService {
 
             DatasetPublishRepository publishRepository,
 
-            PlatformTopicSetClient topicSetClient,
+            PlatformHttpClient platformHttp,
 
             DatasetSyncScheduleRegistrar scheduleRegistrar,
 
@@ -81,7 +81,7 @@ public class DatasetSyncService {
 
         this.publishRepository = publishRepository;
 
-        this.topicSetClient = topicSetClient;
+        this.platformHttp = platformHttp;
 
         this.scheduleRegistrar = scheduleRegistrar;
 
@@ -165,7 +165,7 @@ public class DatasetSyncService {
 
                     : Long.parseLong(String.valueOf(meta.get("topic_set_ds_id")));
 
-            topicSetClient.syncDone(topicSetDsId, tableName, rowCount, null);
+            platformHttp.topicSetSyncDone(topicSetDsId, tableName, rowCount, null);
 
             publishRepository.markSyncStatus(datasetId, "success");
 
@@ -193,7 +193,7 @@ public class DatasetSyncService {
 
             if (topicSetDsId != null) {
 
-                topicSetClient.syncDone(
+                platformHttp.topicSetSyncDone(
 
                         Long.parseLong(String.valueOf(topicSetDsId)),
 
