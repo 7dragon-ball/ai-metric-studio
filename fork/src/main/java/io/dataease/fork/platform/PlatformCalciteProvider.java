@@ -281,9 +281,12 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
         String tableName = datasourceRequest.getTable();
 
+        // 自定义 SQL：仅带 query、无物理表名，走 Calcite 执行 LIMIT 0 解析字段
         if (StringUtils.isBlank(tableName)) {
 
-            DEException.throwException(Translator.get("i18n_check_datasource_connection"));
+            ensureDatasourceSchema(datasourceRequest);
+
+            return super.fetchTableField(datasourceRequest);
 
         }
 
