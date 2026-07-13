@@ -1,7 +1,7 @@
 package io.dataease.fork.platform;
 
-import io.dataease.api.dataset.dto.DatasetTableDTO;
-import io.dataease.api.dataset.dto.DatasetTableFieldDTO;
+import io.dataease.extensions.datasource.dto.DatasetTableDTO;
+import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.api.dataset.union.DatasetTableInfoDTO;
 import io.dataease.constant.SQLConstants;
 import io.dataease.dataset.constant.DatasetTableType;
