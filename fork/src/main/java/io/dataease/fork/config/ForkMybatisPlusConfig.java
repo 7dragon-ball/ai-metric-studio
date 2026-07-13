@@ -32,6 +32,10 @@ public class ForkMybatisPlusConfig {
             BooleanSmallintTypeHandler handler = new BooleanSmallintTypeHandler();
             registry.register(Boolean.class, handler);
             registry.register(boolean.class, handler);
+            registry.register(Boolean.class, JdbcType.BOOLEAN, handler);
+            registry.register(boolean.class, JdbcType.BOOLEAN, handler);
+            registry.register(Boolean.class, JdbcType.BIT, handler);
+            registry.register(boolean.class, JdbcType.BIT, handler);
             registry.register(Boolean.class, JdbcType.SMALLINT, handler);
             registry.register(boolean.class, JdbcType.SMALLINT, handler);
             registry.register(Boolean.class, JdbcType.TINYINT, handler);

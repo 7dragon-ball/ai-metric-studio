@@ -1,6 +1,8 @@
 package io.dataease.dataset.dao.auto.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.dataease.mybatisplus.BooleanSmallintTypeHandler;
 import java.io.Serializable;
 
 /**
@@ -109,6 +111,7 @@ public class CoreDatasetTableField implements Serializable {
     /**
      * 是否选中
      */
+    @TableField(typeHandler = BooleanSmallintTypeHandler.class)
     private Boolean checked;
 
     /**
@@ -144,6 +147,7 @@ public class CoreDatasetTableField implements Serializable {
     /**
      * 是否排序
      */
+    @TableField(typeHandler = BooleanSmallintTypeHandler.class)
     private Boolean orderChecked;
 
     public Long getId() {

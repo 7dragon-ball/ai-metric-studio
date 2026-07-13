@@ -284,7 +284,7 @@ public class ChartViewManege {
     public Map<String, List<ChartViewFieldDTO>> listByDQ(Long id, Long chartId, ChartViewDTO chartViewDTO) {
         QueryWrapper<CoreDatasetTableField> wrapper = new QueryWrapper<>();
         wrapper.eq("dataset_group_id", id);
-        wrapper.eq("checked", true);
+        wrapper.eq("checked", 1);
         wrapper.isNull("chart_id");
 
         TypeReference<List<CalParam>> typeToken = new TypeReference<>() {

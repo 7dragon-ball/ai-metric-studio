@@ -1,6 +1,8 @@
 package io.dataease.dataset.dao.auto.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import io.dataease.mybatisplus.BooleanSmallintTypeHandler;
 import java.io.Serializable;
 
 /**
@@ -94,6 +96,7 @@ public class CoreDatasetGroup implements Serializable {
     /**
      * 是否跨源
      */
+    @TableField(typeHandler = BooleanSmallintTypeHandler.class)
     private Boolean isCross;
 
     public Long getId() {

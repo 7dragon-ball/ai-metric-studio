@@ -183,7 +183,7 @@ public class DatasetTableFieldManage {
     public List<DatasetTableFieldDTO> selectByDatasetGroupId(Long id) {
         QueryWrapper<CoreDatasetTableField> wrapper = new QueryWrapper<>();
         wrapper.eq("dataset_group_id", id);
-        wrapper.eq("checked", true);
+        wrapper.eq("checked", 1);
         wrapper.isNull("chart_id");
         return transDTO(coreDatasetTableFieldMapper.selectList(wrapper));
     }
@@ -193,7 +193,7 @@ public class DatasetTableFieldManage {
         for (Long id : ids) {
             QueryWrapper<CoreDatasetTableField> wrapper = new QueryWrapper<>();
             wrapper.eq("dataset_group_id", id);
-            wrapper.eq("checked", true);
+            wrapper.eq("checked", 1);
             wrapper.isNull("chart_id");
             wrapper.eq("ext_field", 0);
             map.put(String.valueOf(id), transDTO(coreDatasetTableFieldMapper.selectList(wrapper)));
@@ -221,7 +221,7 @@ public class DatasetTableFieldManage {
     public Map<String, List<DatasetTableFieldDTO>> listByDQ(Long id) {
         QueryWrapper<CoreDatasetTableField> wrapper = new QueryWrapper<>();
         wrapper.eq("dataset_group_id", id);
-        wrapper.eq("checked", true);
+        wrapper.eq("checked", 1);
         List<DatasetTableFieldDTO> list = transDTO(coreDatasetTableFieldMapper.selectList(wrapper));
         List<DatasetTableFieldDTO> dimensionList = list.stream().filter(ele -> StringUtils.equalsIgnoreCase(ele.getGroupType(), "d")).collect(Collectors.toList());
         List<DatasetTableFieldDTO> quotaList = list.stream().filter(ele -> StringUtils.equalsIgnoreCase(ele.getGroupType(), "q")).collect(Collectors.toList());
@@ -245,7 +245,7 @@ public class DatasetTableFieldManage {
 
         QueryWrapper<CoreDatasetTableField> wrapper = new QueryWrapper<>();
         wrapper.eq("dataset_group_id", id);
-        wrapper.eq("checked", true);
+        wrapper.eq("checked", 1);
         wrapper.eq("ext_field", 0);
         List<DatasetTableFieldDTO> list = transDTO(coreDatasetTableFieldMapper.selectList(wrapper));
 
