@@ -25,23 +25,23 @@ public class ForkMybatisPlusConfig {
         return interceptor;
     }
 
+    /**
+     * PG 元库中 0/1 列类型不统一：checked 等为 smallint，is_cross 等为 boolean。
+     * 仅按 JDBC 数值类型注册，避免覆盖默认 BooleanTypeHandler；smallint 列靠实体 @TableField 或 eq(col, 1)。
+     */
     @Bean
     public ConfigurationCustomizer booleanSmallintConfigurationCustomizer() {
         return configuration -> {
             TypeHandlerRegistry registry = configuration.getTypeHandlerRegistry();
             BooleanSmallintTypeHandler handler = new BooleanSmallintTypeHandler();
-            registry.register(Boolean.class, handler);
-            registry.register(boolean.class, handler);
-            registry.register(Boolean.class, JdbcType.BOOLEAN, handler);
-            registry.register(boolean.class, JdbcType.BOOLEAN, handler);
-            registry.register(Boolean.class, JdbcType.BIT, handler);
-            registry.register(boolean.class, JdbcType.BIT, handler);
             registry.register(Boolean.class, JdbcType.SMALLINT, handler);
             registry.register(boolean.class, JdbcType.SMALLINT, handler);
             registry.register(Boolean.class, JdbcType.TINYINT, handler);
             registry.register(boolean.class, JdbcType.TINYINT, handler);
             registry.register(Boolean.class, JdbcType.INTEGER, handler);
             registry.register(boolean.class, JdbcType.INTEGER, handler);
+            registry.register(Boolean.class, JdbcType.BIT, handler);
+            registry.register(boolean.class, JdbcType.BIT, handler);
         };
     }
 }

@@ -13,7 +13,7 @@ import org.apache.ibatis.type.MappedTypes;
  * PostgreSQL 元库 0/1 列多为 SMALLINT，DataEase 实体字段为 Boolean，需显式转换。
  */
 @MappedTypes({Boolean.class, boolean.class})
-@MappedJdbcTypes({JdbcType.SMALLINT, JdbcType.TINYINT, JdbcType.INTEGER, JdbcType.BIT, JdbcType.BOOLEAN})
+@MappedJdbcTypes({JdbcType.SMALLINT, JdbcType.TINYINT, JdbcType.INTEGER, JdbcType.BIT})
 public class BooleanSmallintTypeHandler extends BaseTypeHandler<Boolean> {
 
     @Override
