@@ -8,10 +8,10 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.apache.commons.lang3.StringUtils;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.StringValue;
@@ -217,32 +217,25 @@ public class DataPermissionInterceptor implements Interceptor {
 
         if (!resource.isEmpty()) {
             Column idCol = new Column(columnTable, "id");
-            ExpressionList<LongValue> resourceExprs = new ExpressionList<>(resource.stream()
-                    .map(this::parseLongValue)
-                    .filter(Objects::nonNull)
-                    .collect(Collectors.toList()));
-            InExpression resourceFilter = new InExpression(idCol, new ParenthesedExpressionList<>(resourceExprs));
+            List<StringValue> resourceValues = resource.stream()
+                    .filter(StringUtils::isNotBlank)
+                    .map(String::trim)
+                    .map(StringValue::new)
+                    .collect(Collectors.toList());
+            if (!resourceValues.isEmpty()) {
+                ExpressionList<StringValue> resourceExprs = new ExpressionList<>(resourceValues);
+                InExpression resourceFilter =
+                        new InExpression(idCol, new ParenthesedExpressionList<>(resourceExprs));
 
-            if (result == null) {
-                result = resourceFilter;
-            } else {
-                result = new OrExpression(result, resourceFilter);
+                if (result == null) {
+                    result = resourceFilter;
+                } else {
+                    result = new OrExpression(result, resourceFilter);
+                }
             }
         }
 
         return result != null ? result : denyAllExpression();
-    }
-
-    private LongValue parseLongValue(String id) {
-        if (id == null || id.isEmpty()) {
-            return null;
-        }
-        try {
-            return new LongValue(Long.parseLong(id));
-        } catch (NumberFormatException ex) {
-            log.debug("Skip non-numeric resource id in permission filter: {}", id);
-            return null;
-        }
     }
 
     private Expression denyAllExpression() {
