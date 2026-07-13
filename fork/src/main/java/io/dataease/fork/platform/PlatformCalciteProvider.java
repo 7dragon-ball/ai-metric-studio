@@ -22,6 +22,8 @@ import io.dataease.extensions.datasource.dto.DatasourceRequest;
 
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 
+import io.dataease.dataset.utils.FieldUtils;
+
 import io.dataease.extensions.datasource.dto.TableField;
 
 import io.dataease.extensions.datasource.model.SQLMeta;
@@ -236,11 +238,15 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
             DatasetTableDTO dto = new DatasetTableDTO();
 
-            String name = String.valueOf(table.getOrDefault("tableName", table.get("name")));
+            String tableNameValue = String.valueOf(table.getOrDefault("tableName", table.get("name")));
 
-            dto.setTableName(name);
+            Object descriptionObj = table.get("description");
 
-            dto.setName(name);
+            String description = descriptionObj != null ? String.valueOf(descriptionObj) : null;
+
+            dto.setTableName(tableNameValue);
+
+            dto.setName(StringUtils.isNotBlank(description) ? description : tableNameValue);
 
             dto.setType("db");
 
@@ -290,7 +296,17 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
             field.setName(description);
 
-            field.setFieldType(String.valueOf(column.getOrDefault("type", "VARCHAR")));
+            String columnType = String.valueOf(column.getOrDefault("type", "VARCHAR"));
+
+            field.setType(columnType);
+
+            field.setFieldType(columnType);
+
+            int deType = FieldUtils.transType2DeType(columnType);
+
+            field.setDeExtractType(deType);
+
+            field.setDeType(deType);
 
             Object primaryKey = column.get("primaryKey");
 
@@ -324,9 +340,39 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
         platformBridge.resolveExecBridgeConfigs(dsMap);
 
+        if (!containsPlatformDatasource(dsMap)) {
+
+            return super.transSqlDialect(sql, dsMap);
+
+        }
+
         ensureSchemasRegistered(dsMap);
 
         return super.transSqlDialect(sql, dsMap);
+
+    }
+
+
+
+    private boolean containsPlatformDatasource(Map<Long, DatasourceSchemaDTO> dsMap) {
+
+        if (dsMap == null || dsMap.isEmpty()) {
+
+            return false;
+
+        }
+
+        for (DatasourceSchemaDTO ds : dsMap.values()) {
+
+            if (platformBridge.isPlatformMappedDatasource(ds.getName(), ds.getConfiguration())) {
+
+                return true;
+
+            }
+
+        }
+
+        return false;
 
     }
 
@@ -400,7 +446,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
             } catch (Exception ex) {
 
-                DEException.throwException("平台数据源连接初始化失败 [" + ds.getName() + "]: " + ex.getMessage());
+                LogUtil.warn("Skip platform schema registration [" + ds.getName() + "]: " + ex.getMessage());
 
             }
 
@@ -412,13 +458,41 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
     private Long resolvePlatformDsId(DatasourceRequest request) {
 
-        if (request == null || request.getDatasource() == null) {
+        if (request == null) {
 
             return null;
 
         }
 
-        return platformBridge.extractPlatformDsId(request.getDatasource().getConfiguration());
+        if (request.getDatasource() != null) {
+
+            Long platformDsId = platformBridge.extractPlatformDsId(request.getDatasource().getConfiguration());
+
+            if (platformDsId != null) {
+
+                return platformDsId;
+
+            }
+
+        }
+
+        if (request.getDsList() != null) {
+
+            for (DatasourceSchemaDTO ds : request.getDsList().values()) {
+
+                Long platformDsId = platformBridge.extractPlatformDsId(ds.getConfiguration());
+
+                if (platformDsId != null) {
+
+                    return platformDsId;
+
+                }
+
+            }
+
+        }
+
+        return null;
 
     }
 

@@ -38,6 +38,12 @@ ms:
   swagger:
     enabled: ${MS_SWAGGER_ENABLED:false}
 
+# Calcite 外部 JDBC 驱动目录（compose 挂载 deploy/metric/drivers → 此路径）
+dataease:
+  path:
+    driver: ${MS_DRIVERS_PATH:/opt/ai-metric-studio/drivers}
+    custom-drivers: ${MS_CUSTOM_DRIVERS_PATH:/opt/ai-metric-studio/custom-drivers/}
+
 # 覆盖 DataEase 默认开启的文档；仅 MS_SWAGGER_ENABLED=true 时暴露
 springdoc:
   api-docs:
