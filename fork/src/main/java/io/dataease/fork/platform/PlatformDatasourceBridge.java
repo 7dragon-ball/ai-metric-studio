@@ -203,6 +203,36 @@ public class PlatformDatasourceBridge {
 
 
 
+    public Long resolvePlatformDsId(String name, String configuration) {
+
+        Long platformDsId = extractPlatformDsId(configuration);
+
+        if (platformDsId != null) {
+
+            return platformDsId;
+
+        }
+
+        if (StringUtils.isNotBlank(name) && name.startsWith("platform-")) {
+
+            try {
+
+                return Long.parseLong(name.substring("platform-".length()));
+
+            } catch (NumberFormatException ignored) {
+
+                return null;
+
+            }
+
+        }
+
+        return null;
+
+    }
+
+
+
     private Long parsePlatformDsIdValue(Object value) {
 
         if (value == null) {

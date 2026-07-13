@@ -1,7 +1,6 @@
 package io.dataease.fork.platform;
 
-import io.dataease.extensions.datasource.dto.DatasetTableDTO;
-import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
+import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.api.dataset.union.DatasetTableInfoDTO;
 import io.dataease.constant.SQLConstants;
 import io.dataease.dataset.constant.DatasetTableType;
@@ -10,6 +9,8 @@ import io.dataease.dataset.manage.DatasetDataManage;
 import io.dataease.datasource.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.manage.DataSourceManage;
 import io.dataease.exception.DEException;
+import io.dataease.extensions.datasource.dto.DatasetTableDTO;
+import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceRequest;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.dto.TableField;
@@ -19,8 +20,16 @@ import io.dataease.i18n.Translator;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.JsonUtil;
 import jakarta.annotation.Resource;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -32,7 +41,15 @@ import org.springframework.stereotype.Component;
 @Primary
 public class PlatformDatasetDataManage extends DatasetDataManage {
 
+    private static final Pattern TABLE_REF_PATTERN = Pattern.compile(
+            "(?i)\\b(?:from|join)\\s+(?:`([^`]+)`|\"([^\"]+)\"|([\\w$]+))(?:\\s+(?:as\\s+)?[\\w$]+)?");
+
+    private static final Set<String> SQL_KEYWORDS = Set.of(
+            "select", "where", "on", "and", "or", "as", "left", "right", "inner", "outer", "cross", "full", "natural");
+
     private final PlatformDatasourceBridge platformBridge;
+
+    private final PlatformHttpClient platformHttp;
 
     @Resource
     private DataSourceManage dataSourceManage;
@@ -40,8 +57,18 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
     @Resource
     private DatasetCacheManage datasetCacheManage;
 
-    public PlatformDatasetDataManage(PlatformDatasourceBridge platformBridge) {
+    public PlatformDatasetDataManage(PlatformDatasourceBridge platformBridge, PlatformHttpClient platformHttp) {
         this.platformBridge = platformBridge;
+        this.platformHttp = platformHttp;
+    }
+
+    @Override
+    public Map<String, Object> previewSql(PreviewSqlDTO dto) throws DEException {
+        Map<String, Object> map = super.previewSql(dto);
+        if (map != null) {
+            enrichPreviewSqlFields(dto, map);
+        }
+        return map;
     }
 
     @Override
@@ -50,6 +77,151 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
             return fetchPlatformDbTableFields(datasetTableDTO);
         }
         return super.getTableFields(datasetTableDTO);
+    }
+
+    private void enrichPreviewSqlFields(PreviewSqlDTO dto, Map<String, Object> map) {
+        if (dto == null || dto.getDatasourceId() == null) {
+            return;
+        }
+        CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(dto.getDatasourceId());
+        if (coreDatasource == null
+                || !platformBridge.isPlatformMappedDatasource(coreDatasource.getName(), coreDatasource.getConfiguration())) {
+            return;
+        }
+        Long platformDsId = platformBridge.resolvePlatformDsId(coreDatasource.getName(), coreDatasource.getConfiguration());
+        if (platformDsId == null) {
+            return;
+        }
+        Object previewDataObj = map.get("data");
+        if (!(previewDataObj instanceof Map<?, ?> previewData)) {
+            return;
+        }
+        Object fieldsObj = previewData.get("fields");
+        if (!(fieldsObj instanceof List<?> rawFields) || rawFields.isEmpty()) {
+            return;
+        }
+
+        String sql = decodePreviewSql(dto.getSql());
+        List<String> tableNames = extractTableNamesFromSql(sql);
+        Map<String, String> descriptionByColumn = loadColumnDescriptions(platformDsId, tableNames);
+
+        for (Object item : rawFields) {
+            if (item instanceof DatasetTableFieldDTO field) {
+                applyColumnDescription(field, descriptionByColumn);
+            }
+        }
+    }
+
+    private String decodePreviewSql(String encodedSql) {
+        if (StringUtils.isBlank(encodedSql)) {
+            return "";
+        }
+        try {
+            return new String(Base64.getDecoder().decode(encodedSql));
+        } catch (IllegalArgumentException ex) {
+            return encodedSql;
+        }
+    }
+
+    private List<String> extractTableNamesFromSql(String sql) {
+        if (StringUtils.isBlank(sql)) {
+            return List.of();
+        }
+        String normalized = sql.replaceAll("'[^']*'", " ").replaceAll("\"[^\"]*\"", " ");
+        Set<String> tables = new LinkedHashSet<>();
+        Matcher matcher = TABLE_REF_PATTERN.matcher(normalized);
+        while (matcher.find()) {
+            String tableRef = firstNonBlank(matcher.group(1), matcher.group(2), matcher.group(3));
+            if (StringUtils.isBlank(tableRef)) {
+                continue;
+            }
+            String tableName = tableRef;
+            int dotIndex = tableRef.lastIndexOf('.');
+            if (dotIndex >= 0 && dotIndex < tableRef.length() - 1) {
+                tableName = tableRef.substring(dotIndex + 1);
+            }
+            if (isSqlKeyword(tableName)) {
+                continue;
+            }
+            tables.add(tableName);
+        }
+        return new ArrayList<>(tables);
+    }
+
+    private Map<String, String> loadColumnDescriptions(Long platformDsId, List<String> tableNames) {
+        Map<String, String> descriptionByColumn = new LinkedHashMap<>();
+        List<String> tablesToQuery = new ArrayList<>(tableNames);
+        if (tablesToQuery.isEmpty()) {
+            List<Map<String, Object>> allTables = platformHttp.listTables(platformDsId, null);
+            for (Map<String, Object> table : allTables) {
+                String tableName = firstNonBlank(
+                        table.get("tableName") != null ? String.valueOf(table.get("tableName")) : null,
+                        table.get("name") != null ? String.valueOf(table.get("name")) : null);
+                if (StringUtils.isNotBlank(tableName)) {
+                    tablesToQuery.add(tableName);
+                }
+            }
+        }
+        for (String tableName : tablesToQuery) {
+            if (StringUtils.isBlank(tableName)) {
+                continue;
+            }
+            try {
+                mergeColumnDescriptions(descriptionByColumn, platformHttp.listColumns(platformDsId, tableName));
+            } catch (Exception ignored) {
+                // SQL 中表名可能是物理名，平台 API 可能要求 display_name，忽略单表失败继续
+            }
+        }
+        return descriptionByColumn;
+    }
+
+    private void mergeColumnDescriptions(Map<String, String> descriptionByColumn, List<Map<String, Object>> columns) {
+        if (columns == null) {
+            return;
+        }
+        for (Map<String, Object> column : columns) {
+            if (column == null) {
+                continue;
+            }
+            String columnName = column.get("name") != null ? String.valueOf(column.get("name")) : null;
+            if (StringUtils.isBlank(columnName)) {
+                continue;
+            }
+            Object descriptionObj = column.get("description");
+            String description = descriptionObj != null ? String.valueOf(descriptionObj) : columnName;
+            if (StringUtils.isNotBlank(description)) {
+                descriptionByColumn.putIfAbsent(columnName.toLowerCase(Locale.ROOT), description);
+            }
+        }
+    }
+
+    private void applyColumnDescription(DatasetTableFieldDTO field, Map<String, String> descriptionByColumn) {
+        if (field == null || descriptionByColumn.isEmpty()) {
+            return;
+        }
+        String originName = field.getOriginName();
+        if (StringUtils.isBlank(originName)) {
+            return;
+        }
+        String description = descriptionByColumn.get(originName.toLowerCase(Locale.ROOT));
+        if (StringUtils.isBlank(description) || StringUtils.equals(description, originName)) {
+            return;
+        }
+        field.setName(description);
+        field.setDescription(description);
+    }
+
+    private boolean isSqlKeyword(String word) {
+        return SQL_KEYWORDS.contains(word.toLowerCase(Locale.ROOT));
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (StringUtils.isNotBlank(value)) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private boolean isPlatformDbTableRequest(DatasetTableDTO datasetTableDTO) {
