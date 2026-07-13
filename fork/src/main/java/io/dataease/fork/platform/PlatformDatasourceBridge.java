@@ -275,9 +275,8 @@ public class PlatformDatasourceBridge {
 
     private Map<String, Object> getExecBridgeCached(Long platformDsId) {
 
-        String tenantId = resolveTenantId();
-
-        String cacheKey = platformDsId + ":" + tenantId;
+        // 平台数据源可能挂在 guest 等任意租户；Metric 只存 platformDsId，exec-bridge 不按租户过滤。
+        String cacheKey = String.valueOf(platformDsId);
 
         long ttlMs = Math.max(0L, forkProperties.getExecBridgeCacheTtlSeconds()) * 1000L;
 
@@ -293,7 +292,7 @@ public class PlatformDatasourceBridge {
 
         }
 
-        Map<String, Object> bridge = jdbcBridgeClient.getExecBridge(platformDsId, tenantId);
+        Map<String, Object> bridge = jdbcBridgeClient.getExecBridge(platformDsId, null);
 
         if (ttlMs > 0L && bridge != null && !bridge.isEmpty()) {
 
@@ -302,22 +301,6 @@ public class PlatformDatasourceBridge {
         }
 
         return bridge;
-
-    }
-
-
-
-    private String resolveTenantId() {
-
-        String tenantId = ForkRequestContext.getTenantId();
-
-        if (StringUtils.isNotBlank(tenantId)) {
-
-            return tenantId;
-
-        }
-
-        return StringUtils.defaultIfBlank(forkProperties.getDefaultTenantId(), "1");
 
     }
 

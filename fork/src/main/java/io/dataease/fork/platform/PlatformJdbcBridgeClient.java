@@ -14,6 +14,10 @@ public class PlatformJdbcBridgeClient {
         this.httpClient = httpClient;
     }
 
+    /**
+     * 获取 Calcite 执行用 JDBC 参数。
+     * {@code tenantId} 为 null 时不按平台租户过滤（Metric 侧 bind 只存 platformDsId）。
+     */
     public Map<String, Object> getExecBridge(Long datasourceId, String tenantId) {
         Map<String, String> query = new HashMap<>();
         if (tenantId != null) {

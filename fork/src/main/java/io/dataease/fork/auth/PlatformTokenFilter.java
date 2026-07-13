@@ -87,7 +87,7 @@ public class PlatformTokenFilter implements Filter {
             user.setDefaultOid(properties.getDefaultOid());
             UserUtils.setUserInfo(user);
 
-            ForkRequestContext.setTenantId(properties.getDefaultTenantId());
+            ForkRequestContext.setTenantId(StringUtils.defaultIfBlank(properties.getDefaultTenantId(), "1"));
             ForkRequestContext.setLevel(resolveAdminLevel(profile));
 
             Object username = profile.get("username");

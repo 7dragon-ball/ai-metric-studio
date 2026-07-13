@@ -107,10 +107,16 @@ public class PlatformHttpClient {
             return;
         }
         Object codeObj = body.get("code");
-        if (codeObj == null || !StringUtils.isNumeric(String.valueOf(codeObj))) {
+        if (codeObj == null) {
             return;
         }
-        int code = Integer.parseInt(String.valueOf(codeObj));
+        int code;
+        try {
+            // Gson 解析 JSON 数字为 Double，404 会变成 "404.0"，不能用 isNumeric 判断。
+            code = (int) Math.round(Double.parseDouble(String.valueOf(codeObj)));
+        } catch (NumberFormatException ex) {
+            return;
+        }
         if (code == 0 || code == 200) {
             return;
         }
