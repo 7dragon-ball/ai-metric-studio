@@ -1,419 +1,214 @@
 package io.dataease.fork.platform;
-
-
-
 import com.google.gson.Gson;
-
 import com.google.gson.reflect.TypeToken;
-
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
-
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
-
+import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.fork.config.ForkProperties;
-
 import io.dataease.utils.BeanUtils;
-
 import io.dataease.utils.JsonUtil;
-
 import java.lang.reflect.Type;
-
 import java.util.HashMap;
-
 import java.util.LinkedHashMap;
-
 import java.util.List;
-
 import java.util.Map;
-
 import java.util.concurrent.ConcurrentHashMap;
-
 import java.util.regex.Matcher;
-
 import java.util.regex.Pattern;
-
 import org.apache.commons.lang3.StringUtils;
-
 import org.springframework.stereotype.Component;
-
-
-
 /**
-
  * 平台数据源 → Calcite JDBC 的统一解析层（exec-bridge + 短 TTL 缓存）。
-
  */
-
 @Component
-
 public class PlatformDatasourceBridge {
-
-
-
     public static final String PLATFORM_DS_ID = "platformDsId";
-
     private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {
-
     }.getType();
-
     private static final Pattern PLATFORM_DS_ID_PATTERN = Pattern.compile(
             "\"platformDsId\"\\s*:\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
-
-
-
     private final PlatformHttpClient platformHttp;
-
     private final ForkProperties forkProperties;
-
     private final Gson gson = new Gson();
-
     private final ConcurrentHashMap<String, CachedBridge> bridgeCache = new ConcurrentHashMap<>();
-
-
-
     public PlatformDatasourceBridge(PlatformHttpClient platformHttp, ForkProperties forkProperties) {
-
         this.platformHttp = platformHttp;
-
         this.forkProperties = forkProperties;
-
     }
-
-
-
     /**
-
      * Calcite 执行前统一入口：解析 dsMap 中所有 platform 数据源。
-
      */
-
     public void resolveExecBridgeConfigs(Map<Long, DatasourceSchemaDTO> dsMap) {
-
         if (dsMap == null || dsMap.isEmpty()) {
-
             return;
-
         }
-
         for (DatasourceSchemaDTO ds : dsMap.values()) {
-
             Long platformDsId = extractPlatformDsId(ds.getConfiguration());
-
             if (platformDsId == null) {
-
                 continue;
-
             }
-
             try {
-
                 Map<String, Object> bridge = getExecBridgeCached(platformDsId);
-
                 applyBridge(ds, platformDsId, bridge);
-
             } catch (Exception ex) {
-
                 throw wrapBridgeFailure(platformDsId, ex);
-
             }
-
         }
-
     }
-
-
-
     public void resolvePlatformDatasource(DatasourceDTO datasourceDTO) {
-
         if (datasourceDTO == null || extractPlatformDsId(datasourceDTO.getConfiguration()) == null) {
-
             return;
-
         }
-
         DatasourceSchemaDTO schema = new DatasourceSchemaDTO();
-
         BeanUtils.copyBean(schema, datasourceDTO);
-
         resolveExecBridgeConfigs(Map.of(schema.getId(), schema));
-
         datasourceDTO.setConfiguration(schema.getConfiguration());
-
         datasourceDTO.setType(schema.getType());
-
     }
-
-
-
     public Long extractPlatformDsId(String configuration) {
-
         if (StringUtils.isBlank(configuration)) {
-
             return null;
-
         }
-
         try {
-
             Map<String, Object> config = gson.fromJson(configuration, MAP_TYPE);
-
             if (config != null) {
-
                 Long parsed = parsePlatformDsIdValue(config.get(PLATFORM_DS_ID));
-
                 if (parsed != null) {
-
                     return parsed;
-
                 }
-
             }
-
         } catch (Exception ignored) {
-
             // fall through to regex
-
         }
-
         Matcher matcher = PLATFORM_DS_ID_PATTERN.matcher(configuration);
-
         if (matcher.find()) {
-
             return Long.parseLong(matcher.group(1));
-
         }
-
         return null;
-
     }
-
-
-
     public boolean isPlatformMappedDatasource(String name, String configuration) {
-
         if (extractPlatformDsId(configuration) != null) {
-
             return true;
-
         }
-
         return StringUtils.isNotBlank(name) && name.matches("platform-\\d+");
-
     }
-
-
-
     public Long resolvePlatformDsId(String name, String configuration) {
-
         Long platformDsId = extractPlatformDsId(configuration);
-
         if (platformDsId != null) {
-
             return platformDsId;
-
         }
-
         if (StringUtils.isNotBlank(name) && name.startsWith("platform-")) {
-
             try {
-
                 return Long.parseLong(name.substring("platform-".length()));
-
             } catch (NumberFormatException ignored) {
-
                 return null;
-
             }
-
         }
-
         return null;
-
     }
-
-
-
     private Long parsePlatformDsIdValue(Object value) {
-
         if (value == null) {
-
             return null;
-
         }
-
         if (value instanceof Number number) {
-
             return number.longValue();
-
         }
-
         try {
-
             return Long.parseLong(String.valueOf(value).trim());
-
         } catch (NumberFormatException ex) {
-
             return null;
-
         }
-
     }
-
-
-
     public String mapPlatformDbTypeToCalcite(String platformDbType) {
-
         if (StringUtils.isBlank(platformDbType)) {
-
             return "mysql";
-
         }
-
         return switch (platformDbType.toLowerCase()) {
-
             case "mysql" -> "mysql";
-
             case "postgresql", "pg" -> "pg";
-
             case "dm" -> "oracle";
-
             case "kingbase" -> "pg";
-
             case "biaoduoduo", "topic_set" -> "duckdb";
-
             default -> "mysql";
-
         };
-
     }
-
-
-
     public Map<String, Object> buildStoredConfiguration(Long platformDsId) {
-
         Map<String, Object> config = new HashMap<>();
-
         config.put(PLATFORM_DS_ID, platformDsId);
-
         return config;
-
     }
-
-
-
     private Map<String, Object> getExecBridgeCached(Long platformDsId) {
-
         // 平台数据源可能挂在 guest 等任意租户；Metric 只存 platformDsId，exec-bridge 不按租户过滤。
         String cacheKey = String.valueOf(platformDsId);
-
         long ttlMs = Math.max(0L, forkProperties.getExecBridgeCacheTtlSeconds()) * 1000L;
-
         if (ttlMs > 0L) {
-
             CachedBridge cached = bridgeCache.get(cacheKey);
-
             if (cached != null && cached.expiresAtMs > System.currentTimeMillis()) {
-
                 return cached.payload;
-
             }
-
         }
-
         Map<String, Object> bridge = platformHttp.getExecBridge(platformDsId, null);
-
         if (ttlMs > 0L && bridge != null && !bridge.isEmpty()) {
-
             bridgeCache.put(cacheKey, new CachedBridge(bridge, System.currentTimeMillis() + ttlMs));
-
         }
-
         return bridge;
-
     }
-
-
-
     private void applyBridge(DatasourceSchemaDTO ds, Long platformDsId, Map<String, Object> bridge) {
-
         if (bridge == null || bridge.isEmpty()) {
-
             throw new IllegalStateException("exec-bridge 返回为空, platformDsId=" + platformDsId);
-
         }
-
         Object jdbcUrl = bridge.get("jdbcUrl");
-
         Object driver = bridge.get("driverClassName");
-
         if (jdbcUrl == null || StringUtils.isBlank(String.valueOf(jdbcUrl))
-
                 || driver == null || StringUtils.isBlank(String.valueOf(driver))) {
-
             throw new IllegalStateException("exec-bridge 缺少 jdbcUrl/driverClassName, platformDsId=" + platformDsId);
-
         }
-
         String platformDbType = String.valueOf(bridge.getOrDefault("dbType", "mysql"));
-
         String calciteType = mapPlatformDbTypeToCalcite(platformDbType);
-
         ds.setType(calciteType);
-
-
-
+        String jdbcUrlText = String.valueOf(jdbcUrl);
         Map<String, Object> config = new LinkedHashMap<>();
-
         config.put(PLATFORM_DS_ID, platformDsId);
-
         config.put("urlType", "jdbcUrl");
-
-        config.put("jdbcUrl", bridge.get("jdbcUrl"));
-
+        config.put("jdbcUrl", jdbcUrlText);
         config.put("driver", bridge.get("driverClassName"));
-
-        config.put("username", StringUtils.defaultString((String) bridge.get("username")));
-
-        config.put("password", StringUtils.defaultString((String) bridge.get("password")));
-
-
-
+        config.put("username", StringUtils.defaultString(
+                bridge.get("username") == null ? null : String.valueOf(bridge.get("username"))));
+        config.put("password", StringUtils.defaultString(
+                bridge.get("password") == null ? null : String.valueOf(bridge.get("password"))));
+        // 懒加载连接池：避免 DE 默认 50 起步打爆平台库连接
+        config.put("initialPoolSize", 1);
+        config.put("minPoolSize", 1);
+        config.put("maxPoolSize", 8);
+        config.put("queryTimeout", 30);
         if ("duckdb".equals(calciteType)) {
-
             Object schema = bridge.get("duckdbSchema");
-
             config.put("schema", schema != null ? String.valueOf(schema) : "main");
-
             config.put("dataBase", config.get("schema"));
-
+        } else {
+            // 补齐 dataBase/host/port，供 JdbcSchema catalog 与 mysql/pg getJdbc 使用
+            DatasourceConfiguration probe = new DatasourceConfiguration();
+            probe.setUrlType("jdbcUrl");
+            probe.setJdbcUrl(jdbcUrlText);
+            probe.convertJdbcUrl();
+            if (StringUtils.isNotBlank(probe.getDataBase())) {
+                config.put("dataBase", probe.getDataBase());
+            }
+            if (StringUtils.isNotBlank(probe.getHost())) {
+                config.put("host", probe.getHost());
+            }
+            if (probe.getPort() != null) {
+                config.put("port", probe.getPort());
+            }
         }
-
-
-
         ds.setConfiguration(JsonUtil.toJSONString(config).toString());
-
     }
-
-
-
     private IllegalStateException wrapBridgeFailure(Long platformDsId, Exception ex) {
-
         if (ex instanceof IllegalStateException illegalStateException) {
-
             return illegalStateException;
-
         }
-
         return new IllegalStateException("exec-bridge 解析失败, platformDsId=" + platformDsId + ": " + ex.getMessage(), ex);
-
     }
-
-
-
     private record CachedBridge(Map<String, Object> payload, long expiresAtMs) {
-
     }
-
 }
-
-
