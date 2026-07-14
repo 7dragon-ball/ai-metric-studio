@@ -1206,11 +1206,13 @@ public class DatasourceServer implements DatasourceApi {
             if (!syncDsIds.contains(datasource.getId())) {
                 syncDsIds.add(datasource.getId());
                 commonThreadPool.addTask(() -> {
+                    String dsTag = String.format("msDsId=%s, name=%s, type=%s",
+                            datasource.getId(), datasource.getName(), datasource.getType());
                     try {
                         LicenseUtil.validate();
                         validate(datasource);
                     } catch (Exception e) {
-                        LogUtil.error(e.getMessage(), e);
+                        LogUtil.error("Check datasource status failed [" + dsTag + "]: " + e.getMessage(), e);
                     } finally {
                         syncDsIds.removeIf(id -> id.equals(datasource.getId()));
                     }

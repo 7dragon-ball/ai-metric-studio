@@ -96,7 +96,18 @@ public class PlatformCalciteProvider extends CalciteProvider {
     public String checkStatus(DatasourceRequest datasourceRequest) throws Exception {
         Long platformDsId = resolvePlatformDsId(datasourceRequest);
         if (platformDsId != null) {
-            platformHttp.checkDatasourceHealth(platformDsId);
+            DatasourceDTO ds = datasourceRequest != null ? datasourceRequest.getDatasource() : null;
+            String dsTag = String.format("msDsId=%s, name=%s, type=%s, platformDsId=%s",
+                    ds != null ? ds.getId() : null,
+                    ds != null ? ds.getName() : null,
+                    ds != null ? ds.getType() : null,
+                    platformDsId);
+            try {
+                platformHttp.checkDatasourceHealth(platformDsId);
+            } catch (Exception e) {
+                LogUtil.error("Platform datasource health check failed [" + dsTag + "]: " + e.getMessage());
+                DEException.throwException("数据源连通性检查失败 [" + dsTag + "]: " + e.getMessage());
+            }
             return "Success";
         }
         return super.checkStatus(datasourceRequest);
