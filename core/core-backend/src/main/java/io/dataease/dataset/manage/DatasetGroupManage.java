@@ -259,16 +259,16 @@ public class DatasetGroupManage {
 
     public DataSetBarVO queryBarInfo(Long id) {
         DataSetBarVO dataSetBarVO = coreDataSetExtMapper.queryBarInfo(id);
-        // get creator
-        String userName = coreUserManage.getUserName(Long.valueOf(dataSetBarVO.getCreateBy()));
-        if (StringUtils.isNotBlank(userName)) {
-            dataSetBarVO.setCreator(userName);
+        if (dataSetBarVO == null) {
+            return null;
         }
-        String updateUserName = coreUserManage.getUserName(Long.valueOf(dataSetBarVO.getUpdateBy()));
-        if (StringUtils.isNotBlank(updateUserName)) {
-            dataSetBarVO.setUpdater(updateUserName);
+        fillCreatorUpdater(dataSetBarVO);
+        try {
+            dataSetBarVO.setDatasourceDTOList(getDatasource(id));
+        } catch (Exception e) {
+            // 未绑定表时仍返回栏信息，避免列表详情整页失败
+            dataSetBarVO.setDatasourceDTOList(Collections.emptyList());
         }
-        dataSetBarVO.setDatasourceDTOList(getDatasource(id));
         return dataSetBarVO;
     }
 
@@ -422,6 +422,46 @@ public class DatasetGroupManage {
         return dto;
     }
 
+    /**
+     * createBy/updateBy 可能为空或非数字（平台用户写入异常时），勿直接 Long.valueOf，
+     * 否则会被 HtmlResourceFilter 捕获并对外返回 HTTP 400。
+     */
+    private String resolveUserName(String userId) {
+        if (StringUtils.isBlank(userId) || !StringUtils.isNumeric(userId)) {
+            return null;
+        }
+        try {
+            return coreUserManage.getUserName(Long.valueOf(userId));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void fillCreatorUpdater(DatasetGroupInfoDTO dto) {
+        String userName = resolveUserName(dto.getCreateBy());
+        if (StringUtils.isNotBlank(userName)) {
+            dto.setCreator(userName);
+        }
+        String updateUserName = resolveUserName(dto.getUpdateBy());
+        if (StringUtils.isNotBlank(updateUserName)) {
+            dto.setUpdater(updateUserName);
+        }
+    }
+
+    private void fillCreatorUpdater(DataSetBarVO barVO) {
+        if (barVO == null) {
+            return;
+        }
+        String userName = resolveUserName(barVO.getCreateBy());
+        if (StringUtils.isNotBlank(userName)) {
+            barVO.setCreator(userName);
+        }
+        String updateUserName = resolveUserName(barVO.getUpdateBy());
+        if (StringUtils.isNotBlank(updateUserName)) {
+            barVO.setUpdater(updateUserName);
+        }
+    }
+
     public DatasetGroupInfoDTO getDetail(Long id) throws Exception {
         CoreDatasetGroup coreDatasetGroup = coreDatasetGroupMapper.selectById(id);
         if (coreDatasetGroup == null) {
@@ -429,20 +469,12 @@ public class DatasetGroupManage {
         }
         DatasetGroupInfoDTO dto = new DatasetGroupInfoDTO();
         BeanUtils.copyBean(dto, coreDatasetGroup);
-        // get creator
-        String userName = coreUserManage.getUserName(Long.valueOf(dto.getCreateBy()));
-        if (StringUtils.isNotBlank(userName)) {
-            dto.setCreator(userName);
-        }
-        String updateUserName = coreUserManage.getUserName(Long.valueOf(dto.getUpdateBy()));
-        if (StringUtils.isNotBlank(updateUserName)) {
-            dto.setUpdater(updateUserName);
-        }
+        fillCreatorUpdater(dto);
         dto.setUnionSql(null);
         if (StringUtils.equalsIgnoreCase(dto.getNodeType(), "dataset")) {
             List<UnionDTO> unionDTOList = JsonUtil.parseList(coreDatasetGroup.getInfo(), new TypeReference<>() {
             });
-            dto.setUnion(unionDTOList);
+            dto.setUnion(unionDTOList != null ? unionDTOList : Collections.emptyList());
 
             // 获取field
             List<DatasetTableFieldDTO> dsFields = datasetTableFieldManage.selectByDatasetGroupId(id);
@@ -467,20 +499,12 @@ public class DatasetGroupManage {
         }
         DatasetGroupInfoDTO dto = new DatasetGroupInfoDTO();
         BeanUtils.copyBean(dto, coreDatasetGroup);
-        // get creator
-        String userName = coreUserManage.getUserName(Long.valueOf(dto.getCreateBy()));
-        if (StringUtils.isNotBlank(userName)) {
-            dto.setCreator(userName);
-        }
-        String updateUserName = coreUserManage.getUserName(Long.valueOf(dto.getUpdateBy()));
-        if (StringUtils.isNotBlank(updateUserName)) {
-            dto.setUpdater(updateUserName);
-        }
+        fillCreatorUpdater(dto);
         dto.setUnionSql(null);
         if (StringUtils.equalsIgnoreCase(dto.getNodeType(), "dataset")) {
             List<UnionDTO> unionDTOList = JsonUtil.parseList(coreDatasetGroup.getInfo(), new TypeReference<>() {
             });
-            dto.setUnion(unionDTOList);
+            dto.setUnion(unionDTOList != null ? unionDTOList : Collections.emptyList());
 
             // 获取field
             List<DatasetTableFieldDTO> dsFields = datasetTableFieldManage.selectByDatasetGroupId(id);
