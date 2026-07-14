@@ -134,6 +134,24 @@ public class PlatformDatasourceService {
 
 
 
+    /** 编辑回填：fork core_datasource.id → platformDsId（configuration / name） */
+    public Map<String, Object> resolveByForkId(Long forkDsId) {
+        if (forkDsId == null) {
+            DEException.throwException("forkDsId 不能为空");
+        }
+        CoreDatasource datasource = coreDatasourceMapper.selectById(forkDsId);
+        if (datasource == null) {
+            DEException.throwException("数据源不存在");
+        }
+        Long platformDsId = platformBridge.resolvePlatformDsId(datasource.getName(), datasource.getConfiguration());
+        Map<String, Object> result = new HashMap<>();
+        result.put("id", String.valueOf(datasource.getId()));
+        result.put("platformDsId", platformDsId);
+        result.put("name", datasource.getName());
+        result.put("type", datasource.getType());
+        return result;
+    }
+
     public List<Map<String, Object>> listTables(Long platformDsId, String tableName) {
 
         return platformHttp.listTables(platformDsId, tableName);

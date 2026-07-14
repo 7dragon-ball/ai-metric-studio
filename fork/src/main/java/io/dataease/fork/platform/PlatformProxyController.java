@@ -43,6 +43,12 @@ public class PlatformProxyController {
         return datasourceService.bindPlatformDatasource(platformDsId, name);
     }
 
+    /** 编辑数据集侧栏回填：按 fork 数据源 id 解析 platformDsId */
+    @GetMapping("/datasources/by-fork/{forkDsId}")
+    public Map<String, Object> resolveByFork(@PathVariable("forkDsId") Long forkDsId) {
+        return datasourceService.resolveByForkId(forkDsId);
+    }
+
     @GetMapping("/datasources/{platformDsId}/tables")
     public List<Map<String, Object>> listTables(
             @PathVariable("platformDsId") Long platformDsId,
