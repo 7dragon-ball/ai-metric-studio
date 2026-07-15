@@ -1,6 +1,7 @@
 package io.dataease.fork.platform;
 
 import io.dataease.api.dataset.dto.PreviewSqlDTO;
+import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.DatasetTableInfoDTO;
 import io.dataease.constant.SQLConstants;
 import io.dataease.dataset.constant.DatasetTableType;
@@ -19,6 +20,7 @@ import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.i18n.Translator;
 import io.dataease.utils.BeanUtils;
 import io.dataease.utils.JsonUtil;
+import io.dataease.utils.LogUtil;
 import jakarta.annotation.Resource;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -30,7 +32,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import io.dataease.utils.LogUtil;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -52,19 +53,43 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
 
     private final PlatformHttpClient platformHttp;
 
+    private final PlatformDatasourceService platformDatasourceService;
+
     @Resource
     private DataSourceManage dataSourceManage;
 
     @Resource
     private DatasetCacheManage datasetCacheManage;
 
-    public PlatformDatasetDataManage(PlatformDatasourceBridge platformBridge, PlatformHttpClient platformHttp) {
+    public PlatformDatasetDataManage(
+            PlatformDatasourceBridge platformBridge,
+            PlatformHttpClient platformHttp,
+            PlatformDatasourceService platformDatasourceService) {
         this.platformBridge = platformBridge;
         this.platformHttp = platformHttp;
+        this.platformDatasourceService = platformDatasourceService;
+    }
+
+    @Override
+    public Map<String, Object> previewDataWithLimit(
+            DatasetGroupInfoDTO datasetGroupInfoDTO,
+            Integer start,
+            Integer count,
+            boolean checkPermission,
+            boolean encode) throws Exception {
+        // 先清掉平台源残留 Error，再进入 core 的 DatasourceUtils.checkDsStatus
+        if (datasetGroupInfoDTO != null) {
+            platformDatasourceService.recoverErrorStatusesForUnion(datasetGroupInfoDTO.getUnion());
+        }
+        return super.previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode);
     }
 
     @Override
     public Map<String, Object> previewSql(PreviewSqlDTO dto) throws DEException {
+        if (dto != null && dto.getDatasourceId() != null) {
+            CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(dto.getDatasourceId());
+            platformDatasourceService.recoverStatusIfNeeded(coreDatasource);
+        }
         Map<String, Object> map = super.previewSql(dto);
         if (map != null) {
             try {
@@ -250,7 +275,8 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
         if (coreDatasource == null) {
             DEException.throwException(Translator.get("i18n_invalid_ds"));
         }
-        if (StringUtils.isNotEmpty(coreDatasource.getStatus()) && "Error".equalsIgnoreCase(coreDatasource.getStatus())) {
+        // 平台源：不信残留 Error，向平台重检一次；仍不可用再抛「数据源无效」
+        if (!platformDatasourceService.recoverStatusIfNeeded(coreDatasource)) {
             DEException.throwException(Translator.get("i18n_invalid_ds"));
         }
 
