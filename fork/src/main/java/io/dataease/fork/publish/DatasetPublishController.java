@@ -25,13 +25,6 @@ public class DatasetPublishController {
         return publishService.publish(id, topicSetId);
     }
 
-    @PostMapping("/{id}/republish")
-    public Map<String, Object> republish(@PathVariable("id") Long id, @RequestBody(required = false) Map<String, Object> body)
-            throws Exception {
-        Long topicSetId = body == null ? null : toLong(body.get("topicSetId"));
-        return publishService.republish(id, topicSetId);
-    }
-
     @PostMapping("/{id}/unpublish")
     public Map<String, Object> unpublish(@PathVariable("id") Long id) throws Exception {
         return publishService.unpublish(id);

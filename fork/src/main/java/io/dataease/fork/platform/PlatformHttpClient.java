@@ -124,7 +124,8 @@ public class PlatformHttpClient {
         if (code == 0 || code == 200) {
             return;
         }
-        String message = String.valueOf(body.getOrDefault("message", "platform api failed"));
+        String message = String.valueOf(
+                body.getOrDefault("message", body.getOrDefault("msg", "platform api failed")));
         throw new IllegalStateException("Platform API error (code=" + code + "): " + message);
     }
 
@@ -205,6 +206,7 @@ public class PlatformHttpClient {
         body.put("duckdb_schema", duckdbSchema);
         body.put("display_name", displayName);
         body.put("description", description);
+        // 仅创建默认主题库时平台会用到常量租户；绑定已有 topic_set_id 不按租户过滤
         body.put("tenant_id", ForkRequestContext.getTenantId());
         body.put("creator", ForkRequestContext.getUsername() != null ? ForkRequestContext.getUsername() : "system");
         return postMap("/inner/metric-studio/topic-set/register", body);
@@ -213,7 +215,6 @@ public class PlatformHttpClient {
     public Map<String, Object> unregisterTopicSet(String datasetId) {
         Map<String, Object> body = new HashMap<>();
         body.put("dataset_id", datasetId);
-        body.put("tenant_id", ForkRequestContext.getTenantId());
         return postMap("/inner/metric-studio/topic-set/unregister", body);
     }
 
@@ -221,14 +222,12 @@ public class PlatformHttpClient {
         Map<String, Object> body = new HashMap<>();
         body.put("topic_set_ds_id", topicSetDsId);
         body.put("table_name", tableName);
-        body.put("tenant_id", ForkRequestContext.getTenantId());
         body.put("row_count", rowCount);
         body.put("error", error);
         return postMap("/inner/metric-studio/topic-set/sync-done", body);
     }
 
     public List<Map<String, Object>> listTopicSets() {
-        // 与 exec-bridge 一致：不按租户过滤，Metric 只认 topic_set 数据源本身
         return getList("/inner/metric-studio/topic-set/list", new HashMap<>());
     }
 }

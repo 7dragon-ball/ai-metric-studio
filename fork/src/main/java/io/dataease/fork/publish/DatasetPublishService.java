@@ -107,15 +107,6 @@ public class DatasetPublishService {
         }
     }
 
-    public Map<String, Object> republish(Long datasetId, Long topicSetId) throws Exception {
-        guardNotSyncing(datasetId);
-        Map<String, Object> meta = publishRepository.findPublishMeta(datasetId).orElse(Map.of());
-        if ("published".equals(String.valueOf(meta.getOrDefault("publish_status", "")))) {
-            return rematerializePublished(datasetId, topicSetId, meta);
-        }
-        return publish(datasetId, topicSetId);
-    }
-
     public Map<String, Object> unpublish(Long datasetId) throws Exception {
         guardNotSyncing(datasetId);
         Map<String, Object> meta = publishRepository.findPublishMeta(datasetId).orElse(Map.of());
@@ -132,59 +123,6 @@ public class DatasetPublishService {
 
     public Map<String, Object> getPublishStatus(Long datasetId) {
         return publishRepository.findPublishMeta(datasetId).orElse(Map.of("datasetId", datasetId));
-    }
-
-    private Map<String, Object> rematerializePublished(Long datasetId, Long topicSetId, Map<String, Object> meta)
-            throws Exception {
-        DatasetGroupInfoDTO dataset = datasetGroupManage.getDetail(datasetId);
-        if (dataset == null) {
-            DEException.throwException("数据集不存在");
-        }
-        String tableName = String.valueOf(meta.get("publish_table_name"));
-        String schema = String.valueOf(meta.getOrDefault("duckdb_schema", "main"));
-        Long topicSetDsId = meta.get("topic_set_ds_id") == null
-                ? null
-                : Long.parseLong(String.valueOf(meta.get("topic_set_ds_id")));
-
-        long rowCount = duckDbMaterializer.materializePaged(
-                schema,
-                tableName,
-                (start, count) -> datasetDataManage.previewDataWithLimit(dataset, start, count, false, true),
-                forkProperties.getMaterializePageSize(),
-                forkProperties.getMaterializeMaxRows());
-
-        if (topicSetId != null) {
-            Map<String, Object> preview = datasetDataManage.previewDataWithLimit(
-                    dataset, 0, forkProperties.getMaterializePageSize(), false, true);
-            Map<String, Object> registerResult = platformHttp.registerTopicSet(
-                    String.valueOf(datasetId),
-                    topicSetId,
-                    tableName,
-                    duckDbMaterializer.toFieldPayload(preview),
-                    schema,
-                    dataset.getName(),
-                    dataset.getName());
-            Object topicSetDsIdObj = registerResult.get("topic_set_ds_id");
-            if (topicSetDsIdObj == null) {
-                topicSetDsIdObj = registerResult.get("topicSetDsId");
-            }
-            if (topicSetDsIdObj != null) {
-                topicSetDsId = Long.parseLong(String.valueOf(topicSetDsIdObj));
-            }
-        }
-
-        publishRepository.updatePublishMeta(datasetId, "published", tableName, topicSetDsId, schema);
-        platformHttp.topicSetSyncDone(topicSetDsId, tableName, rowCount, null);
-        datasetSyncService.refreshScheduleFromConfig(datasetId);
-
-        Map<String, Object> result = new HashMap<>();
-        result.put("datasetId", datasetId);
-        result.put("publishTableName", tableName);
-        result.put("topicSetDsId", topicSetDsId);
-        result.put("duckdbSchema", schema);
-        result.put("rowCount", rowCount);
-        result.put("publishStatus", "published");
-        return result;
     }
 
     private void rollbackPublish(String datasetId, String schema, String tableName, Long topicSetDsId) {

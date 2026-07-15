@@ -1,7 +1,5 @@
 package io.dataease.fork.platform;
 
-import io.dataease.fork.publish.DatasetPublishRepository;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,15 +16,12 @@ public class PlatformProxyController {
 
     private final PlatformDatasourceService datasourceService;
     private final PlatformHttpClient platformHttp;
-    private final DatasetPublishRepository publishRepository;
 
     public PlatformProxyController(
             PlatformDatasourceService datasourceService,
-            PlatformHttpClient platformHttp,
-            DatasetPublishRepository publishRepository) {
+            PlatformHttpClient platformHttp) {
         this.datasourceService = datasourceService;
         this.platformHttp = platformHttp;
-        this.publishRepository = publishRepository;
     }
 
     @GetMapping("/topic-sets")
@@ -61,10 +56,5 @@ public class PlatformProxyController {
             @PathVariable("platformDsId") Long platformDsId,
             @RequestParam("tableName") String tableName) {
         return datasourceService.listColumns(platformDsId, tableName);
-    }
-
-    @GetMapping("/datasets/{datasetId}/publish-meta")
-    public Map<String, Object> publishMeta(@PathVariable("datasetId") Long datasetId) {
-        return publishRepository.findPublishMeta(datasetId).orElse(new HashMap<>());
     }
 }
