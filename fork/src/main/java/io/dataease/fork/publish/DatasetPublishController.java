@@ -22,7 +22,9 @@ public class DatasetPublishController {
     public Map<String, Object> publish(@PathVariable("id") Long id, @RequestBody(required = false) Map<String, Object> body)
             throws Exception {
         Long topicSetId = body == null ? null : toLong(body.get("topicSetId"));
-        return publishService.publish(id, topicSetId);
+        // 默认全量物化；同步策略保存传 materialize=false 只绑定
+        boolean materialize = body == null || body.get("materialize") == null || toBoolean(body.get("materialize"), true);
+        return publishService.publish(id, topicSetId, materialize);
     }
 
     @PostMapping("/{id}/unpublish")
@@ -52,5 +54,19 @@ public class DatasetPublishController {
             text = text.substring(0, dot);
         }
         return Long.parseLong(text);
+    }
+
+    private boolean toBoolean(Object value, boolean defaultValue) {
+        if (value == null) {
+            return defaultValue;
+        }
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        String text = String.valueOf(value).trim();
+        if (text.isEmpty()) {
+            return defaultValue;
+        }
+        return "true".equalsIgnoreCase(text) || "1".equals(text);
     }
 }

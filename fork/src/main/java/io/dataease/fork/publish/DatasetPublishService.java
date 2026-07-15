@@ -47,6 +47,13 @@ public class DatasetPublishService {
     }
 
     public Map<String, Object> publish(Long datasetId, Long topicSetId) throws Exception {
+        return publish(datasetId, topicSetId, true);
+    }
+
+    /**
+     * @param materialize true=登记后全量物化；false=只绑主题库+建空表，数据由立即同步/cron 拉
+     */
+    public Map<String, Object> publish(Long datasetId, Long topicSetId, boolean materialize) throws Exception {
         guardNotSyncing(datasetId);
         DatasetGroupInfoDTO dataset = datasetGroupManage.getDetail(datasetId);
         if (dataset == null) {
@@ -60,9 +67,10 @@ public class DatasetPublishService {
         Long topicSetDsId = null;
         String schema = "main";
         try {
-            // 预览放进 try：失败也需 DEException，避免 HtmlResourceFilter 一律打成 HTTP 400
+            // 绑定只需字段结构：小页预览即可；全量物化另走 materialize / runSync
+            int previewRows = materialize ? forkProperties.getMaterializePageSize() : 1;
             Map<String, Object> preview = datasetDataManage.previewDataWithLimit(
-                    dataset, 0, forkProperties.getMaterializePageSize(), false, true);
+                    dataset, 0, Math.max(1, previewRows), false, true);
 
             registerResult = platformHttp.registerTopicSet(
                     String.valueOf(datasetId),
@@ -85,12 +93,18 @@ public class DatasetPublishService {
                     ? String.valueOf(registerResult.get("duckdb_schema"))
                     : "ts_" + topicSetDsId;
 
-            long rowCount = duckDbMaterializer.materializePaged(
-                    schema,
-                    tableName,
-                    (start, count) -> datasetDataManage.previewDataWithLimit(dataset, start, count, false, true),
-                    forkProperties.getMaterializePageSize(),
-                    forkProperties.getMaterializeMaxRows());
+            long rowCount;
+            if (materialize) {
+                rowCount = duckDbMaterializer.materializePaged(
+                        schema,
+                        tableName,
+                        (start, count) -> datasetDataManage.previewDataWithLimit(dataset, start, count, false, true),
+                        forkProperties.getMaterializePageSize(),
+                        forkProperties.getMaterializeMaxRows());
+            } else {
+                duckDbMaterializer.ensureEmptyTable(schema, tableName, preview);
+                rowCount = 0L;
+            }
 
             publishRepository.updatePublishMeta(datasetId, "published", tableName, topicSetDsId, schema);
             platformHttp.topicSetSyncDone(topicSetDsId, tableName, rowCount, null);
@@ -103,6 +117,7 @@ public class DatasetPublishService {
             result.put("duckdbSchema", schema);
             result.put("rowCount", rowCount);
             result.put("publishStatus", "published");
+            result.put("materialized", materialize);
             return result;
         } catch (DEException ex) {
             // 仅在已登记/物化后回滚，预览阶段失败不要 drop

@@ -410,6 +410,37 @@ public class DuckDbMaterializer {
         };
     }
 
+    /**
+     * 仅建空表（绑定主题库）：不写入行，供保存策略快速登记；真正拉数交给立即同步 / cron。
+     */
+    public void ensureEmptyTable(String schema, String tableName, Map<String, Object> preview) throws Exception {
+        List<String> columnNames = new ArrayList<>();
+        List<String> columnTypes = new ArrayList<>();
+        extractColumns(resolveDataBlock(preview), preview, columnNames, columnTypes);
+        if (columnNames.isEmpty()) {
+            throw new IllegalStateException("绑定失败：预览结果无字段");
+        }
+        String jdbcUrl = jdbcUrl();
+        try (Connection conn = DriverManager.getConnection(jdbcUrl);
+                Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE SCHEMA IF NOT EXISTS \"" + schema + "\"");
+            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + tableName + "\"");
+            StringBuilder ddl = new StringBuilder("CREATE TABLE \"")
+                    .append(schema)
+                    .append("\".\"")
+                    .append(tableName)
+                    .append("\" (");
+            for (int i = 0; i < columnNames.size(); i++) {
+                if (i > 0) {
+                    ddl.append(", ");
+                }
+                ddl.append("\"").append(columnNames.get(i)).append("\" ").append(columnTypes.get(i));
+            }
+            ddl.append(')');
+            stmt.execute(ddl.toString());
+        }
+    }
+
     public List<Map<String, Object>> toFieldPayload(Map<String, Object> previewData) {
         List<Map<String, Object>> result = new ArrayList<>();
         Map<String, Object> dataBlock = resolveDataBlock(previewData);
