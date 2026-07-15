@@ -605,8 +605,14 @@ public class ExportCenterDownLoadManage {
 
     public void addWatermarkTools(Workbook wb) {
         VisualizationWatermark watermark = watermarkMapper.selectById("system_default");
+        if (watermark == null || StringUtils.isBlank(watermark.getSettingContent())) {
+            return;
+        }
         WatermarkContentDTO watermarkContent = JsonUtil.parseObject(watermark.getSettingContent(), WatermarkContentDTO.class);
-        if (watermarkContent.getEnable() && watermarkContent.getExcelEnable()) {
+        if (watermarkContent == null) {
+            return;
+        }
+        if (Boolean.TRUE.equals(watermarkContent.getEnable()) && Boolean.TRUE.equals(watermarkContent.getExcelEnable())) {
             UserFormVO userInfo = visualizationMapper.queryInnerUserInfo(AuthUtils.getUser().getUserId());
             // 在主逻辑中添加水印
             int watermarkPictureIdx = ExcelWatermarkUtils.addWatermarkImage(wb, watermarkContent, userInfo); // 生成水印图片并获取 ID
