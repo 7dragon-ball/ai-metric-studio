@@ -87,6 +87,7 @@ public class PlatformTokenFilter implements Filter {
             user.setDefaultOid(properties.getDefaultOid());
             UserUtils.setUserInfo(user);
 
+            // Metric 侧租户常量化，不按平台登录租户解析
             ForkRequestContext.setTenantId(StringUtils.defaultIfBlank(properties.getDefaultTenantId(), "1"));
             ForkRequestContext.setLevel(resolveAdminLevel(profile));
 

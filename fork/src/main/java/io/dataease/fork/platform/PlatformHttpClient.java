@@ -228,8 +228,7 @@ public class PlatformHttpClient {
     }
 
     public List<Map<String, Object>> listTopicSets() {
-        Map<String, String> query = new HashMap<>();
-        query.put("tenant_id", ForkRequestContext.getTenantId());
-        return getList("/inner/metric-studio/topic-set/list", query);
+        // 与 exec-bridge 一致：不按租户过滤，Metric 只认 topic_set 数据源本身
+        return getList("/inner/metric-studio/topic-set/list", new HashMap<>());
     }
 }
