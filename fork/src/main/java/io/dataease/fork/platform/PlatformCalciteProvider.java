@@ -117,9 +117,22 @@ public class PlatformCalciteProvider extends CalciteProvider {
         platformBridge.resolvePlatformDatasource(datasourceDTO);
         super.update(datasourceDTO);
     }
+    /**
+     * 平台源不进 Calcite 池，定时探活无需维护；非平台源仍走 DE 逻辑（先 take 避免 connection null）。
+     */
+    @Override
+    public boolean skipScheduledStatusMaintenance(DatasourceDTO datasourceDTO) {
+        return datasourceDTO != null
+                && platformBridge.isPlatformMappedDatasource(datasourceDTO.getName(), datasourceDTO.getConfiguration());
+    }
+
     @Override
     public void updateDsPoolAfterCheckStatus(DatasourceDTO datasourceDTO) throws DEException {
-        platformBridge.resolvePlatformDatasource(datasourceDTO);
+        if (skipScheduledStatusMaintenance(datasourceDTO)) {
+            return;
+        }
+        // DE 原实现直接 connection.unwrap，池未暖时 NPE；与 update/delete 对齐
+        take();
         super.updateDsPoolAfterCheckStatus(datasourceDTO);
     }
     @Override

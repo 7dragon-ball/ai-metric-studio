@@ -1203,6 +1203,11 @@ public class DatasourceServer implements DatasourceApi {
         wrapper.notIn("type", Arrays.asList("Excel", "folder"));
         List<CoreDatasource> datasources = datasourceMapper.selectList(wrapper);
         datasources.forEach(datasource -> {
+            DatasourceDTO skipProbe = new DatasourceDTO();
+            BeanUtils.copyBean(skipProbe, datasource);
+            if (calciteProvider.skipScheduledStatusMaintenance(skipProbe)) {
+                return;
+            }
             if (!syncDsIds.contains(datasource.getId())) {
                 syncDsIds.add(datasource.getId());
                 commonThreadPool.addTask(() -> {

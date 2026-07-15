@@ -1863,6 +1863,13 @@ public class CalciteProvider extends Provider {
         }
     }
 
+    /**
+     * 定时探活是否跳过该数据源。Metric 平台源无 Calcite 池可维护，由 fork 覆盖为 true。
+     */
+    public boolean skipScheduledStatusMaintenance(DatasourceDTO datasourceDTO) {
+        return false;
+    }
+
     public void delete(CoreDatasource datasource) throws DEException {
         DatasourceSchemaDTO datasourceSchemaDTO = new DatasourceSchemaDTO();
         BeanUtils.copyBean(datasourceSchemaDTO, datasource);
