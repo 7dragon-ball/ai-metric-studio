@@ -27,9 +27,7 @@ public class DatasetSyncController {
 
     @PutMapping("/{id}/sync")
     public Map<String, Object> saveSync(@PathVariable("id") Long id, @RequestBody Map<String, Object> body) {
-        boolean enabled = Boolean.TRUE.equals(body.get("enabled")) || "1".equals(String.valueOf(body.get("enabled")));
-        String cron = body.get("cron") == null ? null : String.valueOf(body.get("cron"));
-        return syncService.saveSyncConfig(id, enabled, cron);
+        return syncService.saveSyncConfig(id, body);
     }
 
     @PostMapping("/{id}/sync/run")

@@ -78,6 +78,177 @@ public class DuckDbMaterializer {
         return totalRows;
     }
 
+    /**
+     * UPSERT 物化：目标表不存在则按主键建表后插入；已存在则 INSERT ON CONFLICT DO UPDATE。
+     */
+    public long materializeUpsertPaged(
+            String schema,
+            String tableName,
+            List<String> pkColumns,
+            PreviewPageSupplier pageSupplier,
+            int pageSize,
+            int maxRows) throws Exception {
+        if (pageSize <= 0) {
+            throw new IllegalArgumentException("pageSize must be positive");
+        }
+        if (maxRows <= 0) {
+            throw new IllegalArgumentException("maxRows must be positive");
+        }
+        if (pkColumns == null || pkColumns.isEmpty()) {
+            throw new IllegalArgumentException("UPSERT 主键不能为空");
+        }
+
+        List<String> sanitizedPks = pkColumns.stream().map(this::sanitizeIdentifier).distinct().toList();
+        String jdbcUrl = jdbcUrl();
+        long totalRows = 0;
+        int offset = 0;
+        List<String> columnNames = new ArrayList<>();
+        List<String> columnTypes = new ArrayList<>();
+
+        try (Connection conn = DriverManager.getConnection(jdbcUrl)) {
+            conn.setAutoCommit(false);
+            Map<String, Object> page = pageSupplier.fetch(offset, pageSize);
+            extractColumns(resolveDataBlock(page), page, columnNames, columnTypes);
+            if (columnNames.isEmpty()) {
+                throw new IllegalStateException("物化失败：预览结果无字段");
+            }
+            for (String pk : sanitizedPks) {
+                if (!columnNames.contains(pk)) {
+                    throw new IllegalStateException("UPSERT 主键列不在物化结果中: " + pk);
+                }
+            }
+
+            ensureUpsertTargetTable(conn, schema, tableName, columnNames, columnTypes, sanitizedPks);
+            totalRows += upsertRows(conn, schema, tableName, columnNames, sanitizedPks, extractRows(page));
+            offset += pageSize;
+
+            while (totalRows < maxRows) {
+                List<Map<String, Object>> rows = extractRows(page);
+                if (rows.size() < pageSize) {
+                    break;
+                }
+                page = pageSupplier.fetch(offset, pageSize);
+                rows = extractRows(page);
+                if (rows.isEmpty()) {
+                    break;
+                }
+                totalRows += upsertRows(conn, schema, tableName, columnNames, sanitizedPks, rows);
+                offset += pageSize;
+            }
+
+            conn.commit();
+        }
+        return totalRows;
+    }
+
+    private void ensureUpsertTargetTable(
+            Connection conn,
+            String schema,
+            String tableName,
+            List<String> columnNames,
+            List<String> columnTypes,
+            List<String> pkColumns) throws Exception {
+        try (Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE SCHEMA IF NOT EXISTS \"" + schema + "\"");
+            boolean exists = false;
+            try (var rs = stmt.executeQuery(
+                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '"
+                            + schema.replace("'", "''")
+                            + "' AND table_name = '"
+                            + tableName.replace("'", "''")
+                            + "'")) {
+                if (rs.next()) {
+                    exists = rs.getInt(1) > 0;
+                }
+            }
+            if (exists) {
+                return;
+            }
+            StringBuilder ddl = new StringBuilder("CREATE TABLE \"")
+                    .append(schema)
+                    .append("\".\"")
+                    .append(tableName)
+                    .append("\" (");
+            for (int i = 0; i < columnNames.size(); i++) {
+                if (i > 0) {
+                    ddl.append(", ");
+                }
+                ddl.append("\"").append(columnNames.get(i)).append("\" ").append(columnTypes.get(i));
+            }
+            ddl.append(", PRIMARY KEY (");
+            for (int i = 0; i < pkColumns.size(); i++) {
+                if (i > 0) {
+                    ddl.append(", ");
+                }
+                ddl.append("\"").append(pkColumns.get(i)).append("\"");
+            }
+            ddl.append("))");
+            stmt.execute(ddl.toString());
+        }
+    }
+
+    private long upsertRows(
+            Connection conn,
+            String schema,
+            String tableName,
+            List<String> columnNames,
+            List<String> pkColumns,
+            List<Map<String, Object>> rowMaps) throws Exception {
+        if (rowMaps.isEmpty()) {
+            return 0L;
+        }
+        String cols = columnNames.stream().map(c -> "\"" + c + "\"").reduce((a, b) -> a + ", " + b).orElse("");
+        String placeholders = String.join(", ", columnNames.stream().map(c -> "?").toList());
+        String conflict = pkColumns.stream().map(c -> "\"" + c + "\"").reduce((a, b) -> a + ", " + b).orElse("");
+        List<String> nonPk = columnNames.stream().filter(c -> !pkColumns.contains(c)).toList();
+        StringBuilder sql = new StringBuilder("INSERT INTO \"")
+                .append(schema)
+                .append("\".\"")
+                .append(tableName)
+                .append("\" (")
+                .append(cols)
+                .append(") VALUES (")
+                .append(placeholders)
+                .append(") ON CONFLICT (")
+                .append(conflict)
+                .append(") DO ");
+        if (nonPk.isEmpty()) {
+            sql.append("NOTHING");
+        } else {
+            sql.append("UPDATE SET ");
+            for (int i = 0; i < nonPk.size(); i++) {
+                if (i > 0) {
+                    sql.append(", ");
+                }
+                String c = nonPk.get(i);
+                sql.append("\"").append(c).append("\" = excluded.\"").append(c).append("\"");
+            }
+        }
+
+        int batchSize = Math.max(1, properties.getMaterializeInsertBatchSize());
+        long written = 0;
+        try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+            int pending = 0;
+            for (Map<String, Object> row : rowMaps) {
+                for (int i = 0; i < columnNames.size(); i++) {
+                    ps.setObject(i + 1, row.get(columnNames.get(i)));
+                }
+                ps.addBatch();
+                pending++;
+                if (pending >= batchSize) {
+                    ps.executeBatch();
+                    written += pending;
+                    pending = 0;
+                }
+            }
+            if (pending > 0) {
+                ps.executeBatch();
+                written += pending;
+            }
+        }
+        return written;
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> resolveDataBlock(Map<String, Object> previewResult) {
         if (previewResult.get("data") instanceof Map<?, ?> map) {
