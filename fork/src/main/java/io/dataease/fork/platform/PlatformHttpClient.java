@@ -27,8 +27,9 @@ import org.springframework.web.util.UriComponentsBuilder;
 @Component
 public class PlatformHttpClient {
 
-    private static final int CONNECT_TIMEOUT_MS = 3_000;
-    private static final int READ_TIMEOUT_MS = 10_000;
+    private static final int CONNECT_TIMEOUT_MS = 5_000;
+    /** register / sync-done 会触发平台侧 schema 工作，10s 易超时被 HtmlResourceFilter 打成 400 */
+    private static final int READ_TIMEOUT_MS = 60_000;
 
     private final ForkProperties properties;
     private final RestTemplate restTemplate;
@@ -53,16 +54,12 @@ public class PlatformHttpClient {
 
     public Map<String, Object> getMap(String path, Map<String, String> query) {
         String url = buildUrl(path, query);
-        ResponseEntity<String> response = restTemplate.exchange(
-                url, HttpMethod.GET, new HttpEntity<>(jsonHeaders()), String.class);
-        return unwrap(response.getBody());
+        return unwrap(exchange(url, HttpMethod.GET, null));
     }
 
     public List<Map<String, Object>> getList(String path, Map<String, String> query) {
         String url = buildUrl(path, query);
-        ResponseEntity<String> response = restTemplate.exchange(
-                url, HttpMethod.GET, new HttpEntity<>(jsonHeaders()), String.class);
-        Map<String, Object> body = parseBody(response.getBody());
+        Map<String, Object> body = parseBody(exchange(url, HttpMethod.GET, null));
         if (body == null) {
             return Collections.emptyList();
         }
@@ -75,9 +72,44 @@ public class PlatformHttpClient {
 
     public Map<String, Object> postMap(String path, Object payload) {
         String url = buildUrl(path, Collections.emptyMap());
-        HttpEntity<String> entity = new HttpEntity<>(gson.toJson(payload), jsonHeaders());
-        ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
-        return unwrap(response.getBody());
+        return unwrap(exchange(url, HttpMethod.POST, payload));
+    }
+
+    private String exchange(String url, HttpMethod method, Object payload) {
+        try {
+            HttpEntity<?> entity = payload == null
+                    ? new HttpEntity<>(jsonHeaders())
+                    : new HttpEntity<>(gson.toJson(payload), jsonHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, method, entity, String.class);
+            return response.getBody();
+        } catch (org.springframework.web.client.RestClientResponseException ex) {
+            String remoteMsg = extractPlatformMessage(ex.getResponseBodyAsString());
+            throw new IllegalStateException(
+                    "Platform API HTTP " + ex.getStatusCode().value() + ": "
+                            + (remoteMsg != null ? remoteMsg : ex.getStatusText()),
+                    ex);
+        } catch (org.springframework.web.client.RestClientException ex) {
+            throw new IllegalStateException("Platform API unreachable: " + ex.getMessage(), ex);
+        }
+    }
+
+    private String extractPlatformMessage(String body) {
+        if (StringUtils.isBlank(body)) {
+            return null;
+        }
+        try {
+            Map<String, Object> parsed = gson.fromJson(body, MAP_TYPE);
+            if (parsed == null) {
+                return null;
+            }
+            Object message = parsed.get("message");
+            if (message == null) {
+                message = parsed.get("msg");
+            }
+            return message != null ? String.valueOf(message) : null;
+        } catch (Exception ignored) {
+            return body.length() > 200 ? body.substring(0, 200) : body;
+        }
     }
 
     private Map<String, Object> unwrap(String body) {

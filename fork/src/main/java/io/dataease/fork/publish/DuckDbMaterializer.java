@@ -418,10 +418,15 @@ public class DuckDbMaterializer {
         }
         for (Object item : fields) {
             if (item instanceof Map<?, ?> field) {
+                String name = mapFieldValue(field, "dataeaseName", "name");
+                if (StringUtils.isBlank(name) || "null".equalsIgnoreCase(name)) {
+                    continue;
+                }
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("name", mapFieldValue(field, "dataeaseName", "name"));
+                row.put("name", name);
                 row.put("data_type", mapFieldValue(field, "deType", "type"));
-                row.put("description", String.valueOf(field.get("name")));
+                Object desc = field.get("name");
+                row.put("description", desc == null ? name : String.valueOf(desc));
                 result.add(row);
             }
         }

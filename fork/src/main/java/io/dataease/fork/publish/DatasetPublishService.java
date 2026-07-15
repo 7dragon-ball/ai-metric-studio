@@ -52,14 +52,18 @@ public class DatasetPublishService {
         if (dataset == null) {
             DEException.throwException("数据集不存在");
         }
+        if (topicSetId == null) {
+            DEException.throwException("请选择主题库");
+        }
         String tableName = buildMetricTableName(dataset.getName(), datasetId);
-        Map<String, Object> preview = datasetDataManage.previewDataWithLimit(
-                dataset, 0, forkProperties.getMaterializePageSize(), false, true);
-
         Map<String, Object> registerResult = null;
         Long topicSetDsId = null;
         String schema = "main";
         try {
+            // 预览放进 try：失败也需 DEException，避免 HtmlResourceFilter 一律打成 HTTP 400
+            Map<String, Object> preview = datasetDataManage.previewDataWithLimit(
+                    dataset, 0, forkProperties.getMaterializePageSize(), false, true);
+
             registerResult = platformHttp.registerTopicSet(
                     String.valueOf(datasetId),
                     topicSetId,
@@ -73,10 +77,13 @@ public class DatasetPublishService {
             if (topicSetDsIdObj == null) {
                 topicSetDsIdObj = registerResult.get("topicSetDsId");
             }
-            topicSetDsId = topicSetDsIdObj == null ? null : Long.parseLong(String.valueOf(topicSetDsIdObj));
+            topicSetDsId = toLongId(topicSetDsIdObj);
+            if (topicSetDsId == null) {
+                DEException.throwException("平台未返回主题库数据源 ID");
+            }
             schema = registerResult.get("duckdb_schema") != null
                     ? String.valueOf(registerResult.get("duckdb_schema"))
-                    : (topicSetDsId == null ? "main" : "ts_" + topicSetDsId);
+                    : "ts_" + topicSetDsId;
 
             long rowCount = duckDbMaterializer.materializePaged(
                     schema,
@@ -97,14 +104,51 @@ public class DatasetPublishService {
             result.put("rowCount", rowCount);
             result.put("publishStatus", "published");
             return result;
-        } catch (Exception ex) {
-            rollbackPublish(String.valueOf(datasetId), schema, tableName, topicSetDsId);
-            if (ex instanceof RuntimeException runtimeEx) {
-                throw runtimeEx;
+        } catch (DEException ex) {
+            // 仅在已登记/物化后回滚，预览阶段失败不要 drop
+            if (topicSetDsId != null || registerResult != null) {
+                rollbackPublish(String.valueOf(datasetId), schema, tableName, topicSetDsId);
             }
-            DEException.throwException("发布失败: " + ex.getMessage());
+            throw ex;
+        } catch (Exception ex) {
+            if (topicSetDsId != null || registerResult != null) {
+                rollbackPublish(String.valueOf(datasetId), schema, tableName, topicSetDsId);
+            }
+            log.error("publish failed, datasetId={}, topicSetId={}: {}", datasetId, topicSetId, ex.getMessage(), ex);
+            // 必须走 DEException：未处理 RuntimeException 会被 HtmlResourceFilter 收成 HTTP 400 且难排查
+            DEException.throwException("发布失败: " + rootMessage(ex));
             return Map.of();
         }
+    }
+
+    private static Long toLongId(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        String text = String.valueOf(value).trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text)) {
+            return null;
+        }
+        int dot = text.indexOf('.');
+        if (dot > 0) {
+            text = text.substring(0, dot);
+        }
+        return Long.parseLong(text);
+    }
+
+    private static String rootMessage(Throwable ex) {
+        Throwable cur = ex;
+        String last = ex.getMessage();
+        while (cur != null) {
+            if (StringUtils.isNotBlank(cur.getMessage())) {
+                last = cur.getMessage();
+            }
+            cur = cur.getCause();
+        }
+        return StringUtils.defaultIfBlank(last, ex.getClass().getSimpleName());
     }
 
     public Map<String, Object> unpublish(Long datasetId) throws Exception {

@@ -39,6 +39,18 @@ public class DatasetPublishController {
         if (value == null) {
             return null;
         }
-        return Long.parseLong(String.valueOf(value));
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        String text = String.valueOf(value).trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text)) {
+            return null;
+        }
+        // Jackson Map 偶发 Double（如 12.0），不能直接 parseLong
+        int dot = text.indexOf('.');
+        if (dot > 0) {
+            text = text.substring(0, dot);
+        }
+        return Long.parseLong(text);
     }
 }
