@@ -34,7 +34,8 @@ public class ForkFilterConfig {
         FilterRegistrationBean<PlatformTokenFilter> registration = new FilterRegistrationBean<>();
         registration.setFilter(filter);
         registration.addUrlPatterns("/*");
-        registration.setName("tokenFilter");
+        // 勿与 DataEase FilterConfig 的 servlet name "tokenFilter" 重名，否则后注册者会被 silently skip
+        registration.setName("platformTokenFilter");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
         return registration;
     }

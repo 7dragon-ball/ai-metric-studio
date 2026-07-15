@@ -64,7 +64,7 @@ public class DatasetSyncService {
         List<String> upsertKeys = normalizeKeys(body.get("sync_upsert_keys"));
 
         if (MODE_UPSERT.equals(syncMode) && upsertKeys.isEmpty()) {
-            throw new IllegalStateException("UPSERT 模式请至少选择一个主键字段");
+            DEException.throwException("UPSERT 模式请至少选择一个主键字段");
         }
 
         Map<String, Object> previous = syncRepository.getSyncConfig(datasetId);
@@ -83,7 +83,7 @@ public class DatasetSyncService {
                     .map(meta -> String.valueOf(meta.getOrDefault("publish_status", "")))
                     .orElse("");
             if (!"published".equals(publishStatus)) {
-                throw new IllegalStateException("请先发布到主题库后再开启定时同步");
+                DEException.throwException("请先发布到主题库后再开启定时同步");
             }
             scheduleRegistrar.register(datasetId, normalizedCron);
         } else {

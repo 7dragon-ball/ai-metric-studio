@@ -5,7 +5,6 @@ import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -25,7 +24,11 @@ public class DatasetSyncController {
         return syncService.getSyncConfig(id);
     }
 
-    @PutMapping("/{id}/sync")
+    /**
+     * 使用 POST：DataEase 内置 TokenFilter 仅放行 GET/POST/OPTIONS/DELETE，
+     * PUT 会被直接拒绝（表现为 4xx），导致同步配置无法保存。
+     */
+    @PostMapping("/{id}/sync")
     public Map<String, Object> saveSync(@PathVariable("id") Long id, @RequestBody Map<String, Object> body) {
         return syncService.saveSyncConfig(id, body);
     }

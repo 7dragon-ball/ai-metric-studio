@@ -55,7 +55,8 @@ public class ForkLicenseCompatConfiguration {
     }
 
     /**
-     * LicSk 等内置 Filter 可能通过 FilterRegistrationBean 注册，兜底禁用。
+     * 禁用：LicSk 内置 license Filter；DataEase TokenFilter / CommunityTokenFilter
+     *（TokenFilter 不放行 PUT，且会与平台鉴权 Filter 抢 servlet name）。
      */
     @Bean
     public static BeanPostProcessor disableBuiltinLicenseFilterRegistration() {
@@ -66,7 +67,11 @@ public class ForkLicenseCompatConfiguration {
                     return bean;
                 }
                 Filter filter = registration.getFilter();
-                if (filter != null && isBuiltinLicenseFilter(filter.getClass().getName())) {
+                if (filter == null) {
+                    return bean;
+                }
+                String className = filter.getClass().getName();
+                if (isBuiltinLicenseFilter(className) || isDataEaseTokenFilter(className)) {
                     registration.setEnabled(false);
                 }
                 return bean;
@@ -76,5 +81,10 @@ public class ForkLicenseCompatConfiguration {
 
     private static boolean isBuiltinLicenseFilter(String className) {
         return className != null && className.startsWith(BUILTIN_LICENSE_FILTER_PREFIX);
+    }
+
+    private static boolean isDataEaseTokenFilter(String className) {
+        return "io.dataease.auth.filter.TokenFilter".equals(className)
+                || "io.dataease.auth.filter.CommunityTokenFilter".equals(className);
     }
 }
