@@ -444,22 +444,61 @@ public class DuckDbMaterializer {
     public List<Map<String, Object>> toFieldPayload(Map<String, Object> previewData) {
         List<Map<String, Object>> result = new ArrayList<>();
         Map<String, Object> dataBlock = resolveDataBlock(previewData);
-        if (!(dataBlock.get("fields") instanceof List<?> fields)) {
+        Object fieldsObj = dataBlock.get("fields");
+        if (fieldsObj == null) {
+            fieldsObj = previewData.get("allFields");
+        }
+        if (!(fieldsObj instanceof List<?> fields)) {
             return result;
         }
         for (Object item : fields) {
+            String physicalName = null;
+            String displayName = null;
+            String dataType = null;
             if (item instanceof Map<?, ?> field) {
-                String name = mapFieldValue(field, "dataeaseName", "name");
-                if (StringUtils.isBlank(name) || "null".equalsIgnoreCase(name)) {
+                physicalName = mapFieldValue(field, "dataeaseName", "name");
+                Object desc = field.get("name");
+                if (desc == null || StringUtils.isBlank(String.valueOf(desc))) {
+                    desc = field.get("originName");
+                }
+                displayName = desc == null ? null : String.valueOf(desc);
+                dataType = mapFieldValue(field, "deType", "type");
+            } else {
+                try {
+                    Object deName = item.getClass().getMethod("getDataeaseName").invoke(item);
+                    Object name = item.getClass().getMethod("getName").invoke(item);
+                    Object origin = null;
+                    try {
+                        origin = item.getClass().getMethod("getOriginName").invoke(item);
+                    } catch (NoSuchMethodException ignored) {
+                        // optional
+                    }
+                    Object deType = item.getClass().getMethod("getDeType").invoke(item);
+                    physicalName = deName != null ? String.valueOf(deName) : null;
+                    if (StringUtils.isBlank(physicalName) || "null".equalsIgnoreCase(physicalName)) {
+                        physicalName = name != null ? String.valueOf(name) : null;
+                    }
+                    displayName = name != null ? String.valueOf(name) : null;
+                    if (StringUtils.isBlank(displayName) || "null".equalsIgnoreCase(displayName)) {
+                        displayName = origin != null ? String.valueOf(origin) : physicalName;
+                    }
+                    dataType = deType != null ? String.valueOf(deType) : null;
+                } catch (ReflectiveOperationException ignored) {
                     continue;
                 }
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("name", name);
-                row.put("data_type", mapFieldValue(field, "deType", "type"));
-                Object desc = field.get("name");
-                row.put("description", desc == null ? name : String.valueOf(desc));
-                result.add(row);
             }
+            if (StringUtils.isBlank(physicalName) || "null".equalsIgnoreCase(physicalName)) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", sanitizeIdentifier(physicalName));
+            row.put("data_type", dataType);
+            row.put(
+                    "description",
+                    StringUtils.isNotBlank(displayName) && !"null".equalsIgnoreCase(displayName)
+                            ? displayName
+                            : physicalName);
+            result.add(row);
         }
         return result;
     }
