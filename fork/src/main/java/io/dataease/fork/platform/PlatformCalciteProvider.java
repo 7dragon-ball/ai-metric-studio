@@ -189,20 +189,30 @@ public class PlatformCalciteProvider extends CalciteProvider {
     @Override
     public String rebuildSQL(String sql, SQLMeta sqlMeta, boolean crossDs, Map<Long, DatasourceSchemaDTO> dsMap) {
         platformBridge.resolveExecBridgeConfigs(dsMap);
+        // 跨源：基类 rebuildSQL 直接 return sql，不进 transSqlDialect，须在此注册
         if (crossDs) {
             ensureSchemasRegistered(dsMap);
         }
         return super.rebuildSQL(sql, sqlMeta, crossDs, dsMap);
     }
+
+    /**
+     * 单源预览走三参；平台源跳过方言转换（避免 getJdbc 因 type/URL 不一致报 Illegal jdbcUrl）。
+     */
     @Override
-    public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
+    public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap, boolean forSqlbot) throws DEException {
         platformBridge.resolveExecBridgeConfigs(dsMap);
         if (!containsPlatformDatasource(dsMap)) {
-            return super.transSqlDialect(sql, dsMap);
+            return super.transSqlDialect(sql, dsMap, forSqlbot);
         }
         ensureSchemasRegistered(dsMap);
-        // 平台数据源不做 JDBC 方言转换（连接池懒加载，super 会因无连接报「请检查数据源的有效性」）
         return sql;
+    }
+
+    /** 必须重写：否则会落到 CalciteProvider 两参实现（连池），绕过上面的三参平台逻辑。 */
+    @Override
+    public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
+        return transSqlDialect(sql, dsMap, false);
     }
     private boolean containsPlatformDatasource(Map<Long, DatasourceSchemaDTO> dsMap) {
         if (dsMap == null || dsMap.isEmpty()) {
