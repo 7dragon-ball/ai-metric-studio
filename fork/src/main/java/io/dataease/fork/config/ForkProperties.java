@@ -14,6 +14,8 @@ public class ForkProperties {
     private long defaultOid = 1L;
     /** exec-bridge JDBC 参数短缓存（秒），0 表示禁用 */
     private long execBridgeCacheTtlSeconds = 60;
+    /** 平台 token validate 短缓存（秒），0 表示禁用；减轻首屏多接口重复鉴权 */
+    private long tokenValidateCacheTtlSeconds = 30;
     private Swagger swagger = new Swagger();
 
     public Swagger getSwagger() {
@@ -98,6 +100,14 @@ public class ForkProperties {
 
     public void setExecBridgeCacheTtlSeconds(long execBridgeCacheTtlSeconds) {
         this.execBridgeCacheTtlSeconds = execBridgeCacheTtlSeconds;
+    }
+
+    public long getTokenValidateCacheTtlSeconds() {
+        return tokenValidateCacheTtlSeconds;
+    }
+
+    public void setTokenValidateCacheTtlSeconds(long tokenValidateCacheTtlSeconds) {
+        this.tokenValidateCacheTtlSeconds = tokenValidateCacheTtlSeconds;
     }
 
     public static class Platform {

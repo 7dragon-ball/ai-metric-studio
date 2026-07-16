@@ -22,6 +22,7 @@ import java.lang.reflect.Type;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -40,6 +41,7 @@ public class PlatformTokenFilter implements Filter {
     private final PlatformPermissionClient permissionClient;
     private final RestTemplate restTemplate;
     private final Gson gson = new Gson();
+    private final Map<String, CachedProfile> validateCache = new ConcurrentHashMap<>();
 
     public PlatformTokenFilter(ForkProperties properties, PlatformPermissionClient permissionClient) {
         this.properties = properties;
@@ -179,6 +181,25 @@ public class PlatformTokenFilter implements Filter {
     }
 
     private Map<String, Object> validateWithPlatform(String token) {
+        long ttlSeconds = properties.getTokenValidateCacheTtlSeconds();
+        if (ttlSeconds > 0) {
+            CachedProfile cached = validateCache.get(token);
+            long now = System.currentTimeMillis();
+            if (cached != null && cached.expiresAt > now) {
+                return cached.profile;
+            }
+        }
+        Map<String, Object> profile = fetchValidateProfile(token);
+        if (profile != null && ttlSeconds > 0) {
+            validateCache.put(token, new CachedProfile(profile, System.currentTimeMillis() + ttlSeconds * 1000L));
+            if (validateCache.size() > 10_000) {
+                validateCache.clear();
+            }
+        }
+        return profile;
+    }
+
+    private Map<String, Object> fetchValidateProfile(String token) {
         String base = StringUtils.removeEnd(properties.getPlatform().getUrl(), "/");
         String url = base + "/api/inner/user/validate?token="
                 + URLEncoder.encode(token, StandardCharsets.UTF_8);
@@ -207,5 +228,15 @@ public class PlatformTokenFilter implements Filter {
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.getWriter().write("{\"code\":401,\"message\":\"" + message + "\",\"data\":null}");
+    }
+
+    private static final class CachedProfile {
+        private final Map<String, Object> profile;
+        private final long expiresAt;
+
+        private CachedProfile(Map<String, Object> profile, long expiresAt) {
+            this.profile = profile;
+            this.expiresAt = expiresAt;
+        }
     }
 }
