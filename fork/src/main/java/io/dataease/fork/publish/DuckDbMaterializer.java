@@ -420,7 +420,7 @@ public class DuckDbMaterializer {
             case "4", "float", "double", "decimal", "numeric" -> "小数";
             case "1", "date", "datetime", "timestamp", "time", "时间" -> "时间";
             case "5", "bool", "boolean", "布尔值" -> "布尔值";
-            case "文本", "整数", "小数", "布尔值" -> type;
+            case "文本", "整数", "小数" -> type;
             default -> "文本";
         };
     }
