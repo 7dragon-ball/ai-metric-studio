@@ -284,7 +284,6 @@ public class PlatformCalciteProvider extends CalciteProvider {
         dataSource.setTestOnBorrow(true);
         dataSource.setValidationQueryTimeout(5);
         try {
-            String type = StringUtils.defaultIfBlank(ds.getType(), "mysql").toLowerCase();
             DatasourceConfiguration configuration = JsonUtil.parseObject(ds.getConfiguration(), DatasourceConfiguration.class);
             if (configuration == null) {
                 DEException.throwException("invalid configuration: " + ds.getName());
@@ -295,6 +294,10 @@ public class PlatformCalciteProvider extends CalciteProvider {
                         + ": empty jdbcUrl [" + ds.getName() + "]");
             }
             configuration.convertJdbcUrl();
+
+            // 以 exec-bridge 下发的 driver/type 为准（勿用 core_datasource 里可能过期的 type）
+            String type = resolvePlatformJdbcType(ds, configuration);
+            ds.setType(type);
 
             String driverClass = StringUtils.defaultIfBlank(
                     configuration.getDriver(),
@@ -342,7 +345,8 @@ public class PlatformCalciteProvider extends CalciteProvider {
             Schema schema = JdbcSchema.create(rootSchema, alias, dataSource, null, catalog);
             rootSchema.add(alias, schema);
             LogUtil.info("Platform schema registered sync: alias=" + alias + ", ds=" + ds.getName()
-                    + ", type=" + type + ", catalog=" + catalog + ", driver=" + driverClass);
+                    + ", type=" + type + ", catalog=" + catalog + ", driver=" + driverClass
+                    + ", jdbcUrl=" + jdbcUrl);
         } catch (DEException ex) {
             closeQuietly(dataSource);
             throw ex;
@@ -352,6 +356,32 @@ public class PlatformCalciteProvider extends CalciteProvider {
             DEException.throwException(Translator.get("i18n_check_datasource_connection")
                     + ": " + ds.getName() + " - " + ex.getMessage());
         }
+    }
+
+    /**
+     * 平台源 JDBC 类型以 bridge 配置为准：driver → configuration.type → ds.type。
+     */
+    private static String resolvePlatformJdbcType(DatasourceSchemaDTO ds, DatasourceConfiguration configuration) {
+        String driver = StringUtils.defaultString(configuration.getDriver());
+        if (StringUtils.containsIgnoreCase(driver, "DmDriver") || StringUtils.containsIgnoreCase(driver, "dm.jdbc")) {
+            return "dm";
+        }
+        if (StringUtils.containsIgnoreCase(driver, "kingbase")) {
+            return "kingbase";
+        }
+        if (StringUtils.containsIgnoreCase(driver, "duckdb")) {
+            return "duckdb";
+        }
+        if (StringUtils.containsIgnoreCase(driver, "postgresql.Driver")) {
+            return "pg";
+        }
+        if (StringUtils.containsIgnoreCase(driver, "mysql")) {
+            return "mysql";
+        }
+        if (StringUtils.isNotBlank(configuration.getType())) {
+            return configuration.getType().trim().toLowerCase();
+        }
+        return StringUtils.defaultIfBlank(ds.getType(), "mysql").toLowerCase();
     }
 
     private static void closeQuietly(BasicDataSource dataSource) {

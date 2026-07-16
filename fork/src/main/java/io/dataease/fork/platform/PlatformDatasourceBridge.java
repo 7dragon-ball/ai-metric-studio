@@ -170,9 +170,11 @@ public class PlatformDatasourceBridge {
         String jdbcUrlText = String.valueOf(jdbcUrl);
         Map<String, Object> config = new LinkedHashMap<>();
         config.put(PLATFORM_DS_ID, platformDsId);
+        config.put("type", calciteType);
+        config.put("dbType", platformDbType);
         config.put("urlType", "jdbcUrl");
         config.put("jdbcUrl", jdbcUrlText);
-        config.put("driver", bridge.get("driverClassName"));
+        config.put("driver", String.valueOf(driver));
         config.put("username", StringUtils.defaultString(
                 bridge.get("username") == null ? null : String.valueOf(bridge.get("username"))));
         config.put("password", StringUtils.defaultString(
