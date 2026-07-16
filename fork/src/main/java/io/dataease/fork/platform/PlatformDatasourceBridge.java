@@ -126,8 +126,9 @@ public class PlatformDatasourceBridge {
         return switch (platformDbType.toLowerCase()) {
             case "mysql" -> "mysql";
             case "postgresql", "pg" -> "pg";
-            case "dm" -> "oracle";
-            case "kingbase" -> "pg";
+            // 勿映射成 oracle/pg：驱动与 JDBC URL 与 DE 白名单不一致会直接 invalid driver
+            case "dm" -> "dm";
+            case "kingbase" -> "kingbase";
             case "biaoduoduo", "topic_set" -> "duckdb";
             default -> "mysql";
         };
@@ -199,6 +200,13 @@ public class PlatformDatasourceBridge {
             }
             if (probe.getPort() != null) {
                 config.put("port", probe.getPort());
+            }
+            // PG/Kingbase：Calcite JdbcSchema 必须用 schema（如 public），不能用 database 名
+            Object bridgeSchema = bridge.get("schema");
+            if (bridgeSchema != null && StringUtils.isNotBlank(String.valueOf(bridgeSchema))) {
+                config.put("schema", String.valueOf(bridgeSchema).trim());
+            } else if ("pg".equals(calciteType) || "kingbase".equals(calciteType)) {
+                config.put("schema", "public");
             }
         }
         ds.setConfiguration(JsonUtil.toJSONString(config).toString());

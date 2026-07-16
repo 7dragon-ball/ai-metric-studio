@@ -30,7 +30,9 @@ public class DatasourceConfiguration extends Configuration {
         h2("h2", "H2", "OLAP", "\"", "\"", 30),
         duckdb("duckdb", "DuckDB", "OLAP", "`", "`", 31),
         sqlServer("sqlServer", "Sqlserver", "DL", "[", "]", 2),
-        mongo("mongo", "MongoDB", "DL", "`", "`", 10);
+        mongo("mongo", "MongoDB", "DL", "`", "`", 10),
+        dm("dm", "Dameng", "OLTP", "\"", "\"", 32),
+        kingbase("kingbase", "Kingbase", "OLTP", "\"", "\"", 33);
 
         private String type;
         private String name;

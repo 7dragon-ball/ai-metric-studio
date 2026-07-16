@@ -33,7 +33,9 @@ public final class JdbcUrlSecurityPolicy {
             Map.entry("h2", "jdbc:h2"),
             Map.entry("duckdb", "jdbc:duckdb:"),
             Map.entry("ck", "jdbc:clickhouse"),
-            Map.entry("sqlite", "jdbc:sqlite:")
+            Map.entry("sqlite", "jdbc:sqlite:"),
+            Map.entry("dm", "jdbc:dm"),
+            Map.entry("kingbase", "jdbc:kingbase")
     );
 
     private static final Map<String, String> DEFAULT_DRIVERS = Map.ofEntries(
@@ -52,7 +54,9 @@ public final class JdbcUrlSecurityPolicy {
             Map.entry("h2", "org.h2.Driver"),
             Map.entry("duckdb", "org.duckdb.DuckDBDriver"),
             Map.entry("ck", "com.clickhouse.jdbc.ClickHouseDriver"),
-            Map.entry("sqlite", "org.sqlite.JDBC")
+            Map.entry("sqlite", "org.sqlite.JDBC"),
+            Map.entry("dm", "dm.jdbc.driver.DmDriver"),
+            Map.entry("kingbase", "com.kingbase8.Driver")
     );
 
     private static final Set<String> COMMON_DANGEROUS_FRAGMENTS = Set.of(
@@ -95,7 +99,9 @@ public final class JdbcUrlSecurityPolicy {
             Map.entry("redshift", Set.of("socketfactory", "socketfactoryarg", "sslfactory", "sslhostnameverifier", "sslpasswordcallback", "authenticationpluginclassname", "inifile")),
             Map.entry("h2", Set.of("init=", "runscript")),
             Map.entry("duckdb", Set.of()),
-            Map.entry("ck", Set.of())
+            Map.entry("ck", Set.of()),
+            Map.entry("dm", Set.of()),
+            Map.entry("kingbase", Set.of("socketfactory", "socketfactoryarg", "sslfactory", "sslhostnameverifier"))
     );
 
     private JdbcUrlSecurityPolicy() {

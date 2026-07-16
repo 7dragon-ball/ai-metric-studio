@@ -497,7 +497,11 @@ public class DatasetSQLManage {
         SQLObj tableObj;
         String tableAlias = String.format(SQLConstants.TABLE_ALIAS_PREFIX, index);
         if (StringUtils.equalsIgnoreCase(currentDs.getType(), DatasetTableTypeConstants.DATASET_TABLE_DB)) {
-            tableObj = SQLObj.builder().tableSchema(tableSchema).tableName(infoDTO.getTable()).tableAlias(tableAlias).build();
+            tableObj = SQLObj.builder()
+                    .tableSchema(tableSchema)
+                    .tableName(TableUtils.unwrapSchemaQualifiedName(infoDTO.getTable()))
+                    .tableAlias(tableAlias)
+                    .build();
         } else if (StringUtils.equalsIgnoreCase(currentDs.getType(), DatasetTableTypeConstants.DATASET_TABLE_SQL)) {
             Provider provider = ProviderFactory.getProvider(dsMap.entrySet().iterator().next().getValue().getType());
             // parser sql params and replace default value

@@ -6,8 +6,6 @@ import io.dataease.datasource.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.manage.EngineManage;
 import io.dataease.datasource.provider.CalciteProvider;
 import io.dataease.datasource.security.JdbcUrlSecurityPolicy;
-import io.dataease.datasource.type.Mysql;
-import io.dataease.datasource.type.Pg;
 import io.dataease.exception.DEException;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
@@ -271,49 +269,44 @@ public class PlatformCalciteProvider extends CalciteProvider {
         dataSource.setTestOnBorrow(true);
         dataSource.setValidationQueryTimeout(5);
         try {
-            String type = StringUtils.defaultIfBlank(ds.getType(), "mysql");
-            DatasourceConfiguration configuration;
-            String catalog;
-            String jdbcUrl;
-            if ("pg".equalsIgnoreCase(type)) {
-                Pg pg = JsonUtil.parseObject(ds.getConfiguration(), Pg.class);
-                if (pg == null) {
-                    DEException.throwException("invalid pg configuration: " + ds.getName());
-                }
-                pg.convertJdbcUrl();
-                configuration = pg;
-                jdbcUrl = pg.getJdbc();
-                catalog = StringUtils.defaultIfBlank(pg.getSchema(), pg.getDataBase());
-                dataSource.setValidationQuery("select 1");
-            } else if ("duckdb".equalsIgnoreCase(type)) {
-                configuration = JsonUtil.parseObject(ds.getConfiguration(), DatasourceConfiguration.class);
-                if (configuration == null) {
-                    DEException.throwException("invalid duckdb configuration: " + ds.getName());
-                }
-                configuration.convertJdbcUrl();
-                String duckDriver = StringUtils.defaultIfBlank(configuration.getDriver(), "org.duckdb.DuckDBDriver");
-                dataSource.setDriverClassName(duckDriver);
-                jdbcUrl = JdbcUrlSecurityPolicy.validate(
-                        "duckdb",
-                        duckDriver,
-                        StringUtils.defaultIfBlank(configuration.getJdbc(), configuration.getJdbcUrl()),
-                        configuration.getExtraParams());
-                catalog = StringUtils.defaultIfBlank(configuration.getSchema(), configuration.getDataBase());
-            } else {
-                Mysql mysql = JsonUtil.parseObject(ds.getConfiguration(), Mysql.class);
-                if (mysql == null) {
-                    DEException.throwException("invalid mysql configuration: " + ds.getName());
-                }
-                mysql.convertJdbcUrl();
-                configuration = mysql;
-                jdbcUrl = mysql.getJdbc();
-                catalog = mysql.getDataBase();
-                dataSource.setValidationQuery("select 1");
+            String type = StringUtils.defaultIfBlank(ds.getType(), "mysql").toLowerCase();
+            DatasourceConfiguration configuration = JsonUtil.parseObject(ds.getConfiguration(), DatasourceConfiguration.class);
+            if (configuration == null) {
+                DEException.throwException("invalid configuration: " + ds.getName());
             }
-            if (StringUtils.isBlank(jdbcUrl)) {
+            configuration.setUrlType("jdbcUrl");
+            if (StringUtils.isBlank(configuration.getJdbcUrl())) {
                 DEException.throwException(Translator.get("i18n_check_datasource_connection")
                         + ": empty jdbcUrl [" + ds.getName() + "]");
             }
+            configuration.convertJdbcUrl();
+
+            String driverClass = StringUtils.defaultIfBlank(
+                    configuration.getDriver(),
+                    JdbcUrlSecurityPolicy.trustedDriverClass(type));
+            // 平台 exec-bridge 下发真实驱动；须与 type 白名单一致（dm/kingbase 不可再伪装成 oracle/pg）
+            driverClass = JdbcUrlSecurityPolicy.resolveDriverClass(type, driverClass, null, null);
+            String jdbcUrl = JdbcUrlSecurityPolicy.validate(
+                    type,
+                    driverClass,
+                    configuration.getJdbcUrl(),
+                    configuration.getExtraParams());
+
+            String catalog;
+            if ("pg".equals(type) || "kingbase".equals(type)) {
+                catalog = StringUtils.defaultIfBlank(configuration.getSchema(), "public");
+                dataSource.setValidationQuery("select 1");
+            } else if ("dm".equals(type) || "oracle".equals(type)) {
+                catalog = StringUtils.defaultIfBlank(configuration.getSchema(), configuration.getDataBase());
+                dataSource.setValidationQuery("SELECT 1 FROM DUAL");
+            } else if ("duckdb".equals(type)) {
+                catalog = StringUtils.defaultIfBlank(configuration.getSchema(), configuration.getDataBase());
+            } else {
+                catalog = configuration.getDataBase();
+                dataSource.setValidationQuery("select 1");
+            }
+
+            dataSource.setDriverClassName(driverClass);
             if (StringUtils.isNotBlank(configuration.getUsername())) {
                 dataSource.setUsername(configuration.getUsername());
             }
@@ -335,7 +328,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
             Schema schema = JdbcSchema.create(rootSchema, alias, dataSource, null, catalog);
             rootSchema.add(alias, schema);
             LogUtil.info("Platform schema registered sync: alias=" + alias + ", ds=" + ds.getName()
-                    + ", type=" + type + ", catalog=" + catalog);
+                    + ", type=" + type + ", catalog=" + catalog + ", driver=" + driverClass);
         } catch (DEException ex) {
             closeQuietly(dataSource);
             throw ex;

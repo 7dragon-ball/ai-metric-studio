@@ -7,9 +7,6 @@ import io.dataease.utils.Md5Utils;
 import org.apache.calcite.avatica.util.Quoting;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.Arrays;
-import java.util.stream.Collectors;
-
 public class TableUtils {
 
     public static String format = Quoting.BACK_TICK.string + "%s" + Quoting.BACK_TICK.string;
@@ -56,10 +53,27 @@ public class TableUtils {
             }
             schema = prefix + sqlObj.getTableSchema() + suffix + ".";
         }
-        return schema + prefix + sqlObj.getTableName() + suffix + " " + sqlObj.getTableAlias();
+        // 平台 PG 表名常为 schema.table；整段加引号会变成 "public.positions" 导致 relation 不存在
+        String physicalTable = unwrapSchemaQualifiedName(sqlObj.getTableName());
+        return schema + prefix + physicalTable + suffix + " " + sqlObj.getTableAlias();
     }
 
     public static String tableName2Sql(DatasourceSchemaDTO ds, String tableName) {
-        return "SELECT * FROM " + ds.getSchemaAlias() + "." + String.format(format, tableName);
+        return "SELECT * FROM " + ds.getSchemaAlias() + "." + String.format(format, unwrapSchemaQualifiedName(tableName));
+    }
+
+    /**
+     * 去掉 schema 前缀：public.positions → positions。
+     * Calcite 已绑定 datasource schema，表名再带 schema 会被当成单一标识符。
+     */
+    public static String unwrapSchemaQualifiedName(String tableName) {
+        if (StringUtils.isBlank(tableName) || tableName.startsWith("(")) {
+            return tableName;
+        }
+        int dot = tableName.lastIndexOf('.');
+        if (dot <= 0 || dot >= tableName.length() - 1) {
+            return tableName;
+        }
+        return tableName.substring(dot + 1);
     }
 }
