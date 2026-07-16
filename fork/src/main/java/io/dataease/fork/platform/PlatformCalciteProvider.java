@@ -189,6 +189,9 @@ public class PlatformCalciteProvider extends CalciteProvider {
     @Override
     public String rebuildSQL(String sql, SQLMeta sqlMeta, boolean crossDs, Map<Long, DatasourceSchemaDTO> dsMap) {
         platformBridge.resolveExecBridgeConfigs(dsMap);
+        if (crossDs) {
+            ensureSchemasRegistered(dsMap);
+        }
         return super.rebuildSQL(sql, sqlMeta, crossDs, dsMap);
     }
     @Override
@@ -212,6 +215,16 @@ public class PlatformCalciteProvider extends CalciteProvider {
         }
         return false;
     }
+    @Override
+    public Map<String, Object> fetchResultField(DatasourceRequest datasourceRequest) throws DEException {
+        // 跨源走父类直连 Calcite，不会进 jdbcFetchResultField；须先把 dsMap 内所有平台源 schema 注册上
+        if (datasourceRequest != null && datasourceRequest.getDsList() != null && !datasourceRequest.getDsList().isEmpty()) {
+            platformBridge.resolveExecBridgeConfigs(datasourceRequest.getDsList());
+            ensureSchemasRegistered(datasourceRequest.getDsList());
+        }
+        return super.fetchResultField(datasourceRequest);
+    }
+
     @Override
     public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
         ensureDatasourceSchema(datasourceRequest);
@@ -241,6 +254,8 @@ public class PlatformCalciteProvider extends CalciteProvider {
                 SchemaPlus root = getRootSchema();
                 if (root.getSubSchema(ds.getSchemaAlias()) == null) {
                     // 父类 buildSchema 走线程池且吞异常，平台源改为同步注册以便暴露真实失败原因
+                    LogUtil.info("Register platform schema for cross/preview: alias="
+                            + ds.getSchemaAlias() + ", dsId=" + ds.getId() + ", name=" + ds.getName());
                     registerPlatformSchemaSync(root, ds);
                 }
             } catch (DEException ex) {
@@ -284,7 +299,6 @@ public class PlatformCalciteProvider extends CalciteProvider {
             String driverClass = StringUtils.defaultIfBlank(
                     configuration.getDriver(),
                     JdbcUrlSecurityPolicy.trustedDriverClass(type));
-            // 平台 exec-bridge 下发真实驱动；须与 type 白名单一致（dm/kingbase 不可再伪装成 oracle/pg）
             driverClass = JdbcUrlSecurityPolicy.resolveDriverClass(type, driverClass, null, null);
             String jdbcUrl = JdbcUrlSecurityPolicy.validate(
                     type,

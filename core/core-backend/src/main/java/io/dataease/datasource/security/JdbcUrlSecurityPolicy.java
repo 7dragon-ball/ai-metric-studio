@@ -35,7 +35,8 @@ public final class JdbcUrlSecurityPolicy {
             Map.entry("ck", "jdbc:clickhouse"),
             Map.entry("sqlite", "jdbc:sqlite:"),
             Map.entry("dm", "jdbc:dm"),
-            Map.entry("kingbase", "jdbc:kingbase")
+            // 官方包名仍是 kingbase8（V8/V9 皆然）
+            Map.entry("kingbase", "jdbc:kingbase8")
     );
 
     private static final Map<String, String> DEFAULT_DRIVERS = Map.ofEntries(
