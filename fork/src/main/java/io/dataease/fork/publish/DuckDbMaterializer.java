@@ -415,12 +415,19 @@ public class DuckDbMaterializer {
         if (StringUtils.isBlank(type) || "null".equalsIgnoreCase(type)) {
             return "文本";
         }
+        // 已是展示文案则原样返回（勿与 deType 分支重复 case）
+        if ("文本".equals(type)
+                || "整数".equals(type)
+                || "小数".equals(type)
+                || "布尔值".equals(type)
+                || "时间".equals(type)) {
+            return type;
+        }
         return switch (type.toLowerCase()) {
             case "2", "3", "int", "integer", "long", "bigint" -> "整数";
             case "4", "float", "double", "decimal", "numeric" -> "小数";
-            case "1", "date", "datetime", "timestamp", "time", "时间" -> "时间";
-            case "5", "bool", "boolean", "布尔值" -> "布尔值";
-            case "文本", "整数", "小数", "布尔值" -> type;
+            case "1", "date", "datetime", "timestamp", "time" -> "时间";
+            case "5", "bool", "boolean" -> "布尔值";
             default -> "文本";
         };
     }
