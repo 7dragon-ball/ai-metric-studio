@@ -410,6 +410,21 @@ public class DuckDbMaterializer {
         };
     }
 
+    /** 平台「编辑表结构」展示用类型（与表多多 Select 选项对齐） */
+    private String mapDisplayType(String type) {
+        if (StringUtils.isBlank(type) || "null".equalsIgnoreCase(type)) {
+            return "文本";
+        }
+        return switch (type.toLowerCase()) {
+            case "2", "3", "int", "integer", "long", "bigint" -> "整数";
+            case "4", "float", "double", "decimal", "numeric" -> "小数";
+            case "1", "date", "datetime", "timestamp", "time", "时间" -> "时间";
+            case "5", "bool", "boolean", "布尔值" -> "布尔值";
+            case "文本", "整数", "小数", "布尔值" -> type;
+            default -> "文本";
+        };
+    }
+
     /**
      * 仅建空表（绑定主题库）：不写入行，供保存策略快速登记；真正拉数交给立即同步 / cron。
      */
@@ -492,12 +507,15 @@ public class DuckDbMaterializer {
             }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("name", sanitizeIdentifier(physicalName));
-            row.put("data_type", dataType);
+            // 平台表结构展示用中文类型；勿直接传 deType 数字（会显示成「0」）
+            row.put("data_type", mapDisplayType(dataType));
             row.put(
                     "description",
                     StringUtils.isNotBlank(displayName) && !"null".equalsIgnoreCase(displayName)
                             ? displayName
                             : physicalName);
+            // 主题库「是否启用」复用 is_required，新登记字段默认启用
+            row.put("is_required", true);
             result.add(row);
         }
         return result;
