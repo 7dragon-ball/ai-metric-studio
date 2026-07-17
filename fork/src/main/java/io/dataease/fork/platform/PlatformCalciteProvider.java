@@ -343,12 +343,12 @@ public class PlatformCalciteProvider extends CalciteProvider {
             dataSource.setInitialSize(Math.max(1, Math.min(configuration.getInitialPoolSize(), 2)));
             dataSource.setMaxTotal(Math.max(2, Math.min(configuration.getMaxPoolSize(), 8)));
             dataSource.setMinIdle(1);
-            // 达梦/金仓等不在 fat-jar 内，由 CalciteProvider 从 dataease.path.driver 目录加载；
+            // 达梦/金仓等不在 fat-jar 内，从驱动目录（默认 /opt/ai-metric-studio/drivers）加载；
             // BasicDataSource 默认用 AppClassLoader，必须显式挂上 extendedJdbcClassLoader。
             if (extendedJdbcClassLoader != null) {
                 dataSource.setDriverClassLoader(extendedJdbcClassLoader);
             } else {
-                LogUtil.warn("extendedJdbcClassLoader is null; external JDBC jars under dataease.path.driver were not loaded");
+                LogUtil.warn("extendedJdbcClassLoader is null; external JDBC jars under drivers path were not loaded");
             }
             dataSource.setDriverClassName(driverClass);
             dataSource.setUrl(jdbcUrl);
@@ -372,7 +372,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
             LogUtil.error("Fail to create platform connection sync: " + ds.getName(), ex);
             String detail = ex.getMessage();
             if (detail != null && detail.contains("Cannot load JDBC driver class")) {
-                detail = detail + "（请将对应 JDBC jar 放到 dataease.path.driver，默认 /opt/ai-metric-studio/drivers，后重启）";
+                detail = detail + "（请将对应 JDBC jar 放到驱动目录，默认 /opt/ai-metric-studio/drivers，后重启）";
             }
             DEException.throwException(Translator.get("i18n_check_datasource_connection")
                     + ": " + ds.getName() + " - " + detail);

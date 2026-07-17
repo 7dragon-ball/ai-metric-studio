@@ -44,7 +44,7 @@ dataease:
     driver: ${MS_DRIVERS_PATH:/opt/ai-metric-studio/drivers}
     custom-drivers: ${MS_CUSTOM_DRIVERS_PATH:/opt/ai-metric-studio/custom-drivers/}
 
-# 覆盖 DataEase 默认开启的文档；仅 MS_SWAGGER_ENABLED=true 时暴露
+# 覆盖上游默认开启的文档；仅 MS_SWAGGER_ENABLED=true 时暴露
 springdoc:
   api-docs:
     enabled: ${MS_SWAGGER_ENABLED:false}
