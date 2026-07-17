@@ -333,7 +333,6 @@ public class PlatformCalciteProvider extends CalciteProvider {
                 dataSource.setValidationQuery("select 1");
             }
 
-            dataSource.setDriverClassName(driverClass);
             if (StringUtils.isNotBlank(configuration.getUsername())) {
                 dataSource.setUsername(configuration.getUsername());
             }
@@ -344,6 +343,14 @@ public class PlatformCalciteProvider extends CalciteProvider {
             dataSource.setInitialSize(Math.max(1, Math.min(configuration.getInitialPoolSize(), 2)));
             dataSource.setMaxTotal(Math.max(2, Math.min(configuration.getMaxPoolSize(), 8)));
             dataSource.setMinIdle(1);
+            // 达梦/金仓等不在 fat-jar 内，由 CalciteProvider 从 dataease.path.driver 目录加载；
+            // BasicDataSource 默认用 AppClassLoader，必须显式挂上 extendedJdbcClassLoader。
+            if (extendedJdbcClassLoader != null) {
+                dataSource.setDriverClassLoader(extendedJdbcClassLoader);
+            } else {
+                LogUtil.warn("extendedJdbcClassLoader is null; external JDBC jars under dataease.path.driver were not loaded");
+            }
+            dataSource.setDriverClassName(driverClass);
             dataSource.setUrl(jdbcUrl);
             if (rootSchema.getSubSchema(alias) != null) {
                 JdbcSchema existing = rootSchema.getSubSchema(alias).unwrap(JdbcSchema.class);
@@ -363,8 +370,12 @@ public class PlatformCalciteProvider extends CalciteProvider {
         } catch (Exception ex) {
             closeQuietly(dataSource);
             LogUtil.error("Fail to create platform connection sync: " + ds.getName(), ex);
+            String detail = ex.getMessage();
+            if (detail != null && detail.contains("Cannot load JDBC driver class")) {
+                detail = detail + "（请将对应 JDBC jar 放到 dataease.path.driver，默认 /opt/ai-metric-studio/drivers，后重启）";
+            }
             DEException.throwException(Translator.get("i18n_check_datasource_connection")
-                    + ": " + ds.getName() + " - " + ex.getMessage());
+                    + ": " + ds.getName() + " - " + detail);
         }
     }
 
