@@ -3,6 +3,7 @@ package io.dataease.fork.platform;
 import io.dataease.api.dataset.dto.PreviewSqlDTO;
 import io.dataease.api.dataset.union.DatasetGroupInfoDTO;
 import io.dataease.api.dataset.union.DatasetTableInfoDTO;
+import io.dataease.constant.CacheConstant;
 import io.dataease.constant.SQLConstants;
 import io.dataease.dataset.constant.DatasetTableType;
 import io.dataease.dataset.manage.DatasetCacheManage;
@@ -19,6 +20,7 @@ import io.dataease.extensions.datasource.factory.ProviderFactory;
 import io.dataease.extensions.datasource.provider.Provider;
 import io.dataease.i18n.Translator;
 import io.dataease.utils.BeanUtils;
+import io.dataease.utils.CacheUtils;
 import io.dataease.utils.JsonUtil;
 import io.dataease.utils.LogUtil;
 import jakarta.annotation.Resource;
@@ -270,7 +272,8 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
 
     private List<DatasetTableFieldDTO> fetchPlatformDbTableFields(DatasetTableDTO datasetTableDTO) throws Exception {
         DatasetTableInfoDTO tableInfoDTO = JsonUtil.parseObject(datasetTableDTO.getInfo(), DatasetTableInfoDTO.class);
-        datasetCacheManage.validateTable(datasetTableDTO.getDatasourceId(), tableInfoDTO.getTable());
+        // 侧栏走平台实时表列表，DE 表名缓存可能滞后于库侧新建表；校验前先清缓存再拉最新列表
+        validatePlatformTable(datasetTableDTO.getDatasourceId(), tableInfoDTO.getTable());
 
         CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasetTableDTO.getDatasourceId());
         if (coreDatasource == null) {
@@ -293,5 +296,23 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
 
         List<TableField> tableFields = provider.fetchTableField(datasourceRequest);
         return transFields(tableFields, true);
+    }
+
+    /**
+     * 平台源表校验：缓存未命中时刷新后再校验，避免「数据集表不存在」误报。
+     */
+    private void validatePlatformTable(Long datasourceId, String tableName) {
+        if (datasourceId == null || StringUtils.isBlank(tableName)) {
+            return;
+        }
+        List<String> cached = datasetCacheManage.getCachedTablesByDatasource(datasourceId);
+        boolean exists = cached.isEmpty()
+                || cached.stream().anyMatch(t -> StringUtils.equalsIgnoreCase(t, tableName));
+        if (!exists) {
+            CacheUtils.keyRemove(
+                    CacheConstant.DatasetCacheConstant.DATASET_TABLE_CACHE,
+                    String.valueOf(datasourceId));
+        }
+        datasetCacheManage.validateTable(datasourceId, tableName);
     }
 }
