@@ -77,9 +77,10 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
             Integer count,
             boolean checkPermission,
             boolean encode) throws Exception {
-        // 先清掉平台源残留 Error，再进入 core 的 DatasourceUtils.checkDsStatus
+        // 先清掉平台源残留 Error，再对齐 type，最后进入 core 的 DatasourceUtils.checkDsStatus
         if (datasetGroupInfoDTO != null) {
             platformDatasourceService.recoverErrorStatusesForUnion(datasetGroupInfoDTO.getUnion());
+            platformDatasourceService.alignTypesFromExecBridgeForUnion(datasetGroupInfoDTO.getUnion());
         }
         return super.previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode);
     }

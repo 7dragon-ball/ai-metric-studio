@@ -29,9 +29,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.apache.calcite.adapter.jdbc.JdbcSchema;
+import org.apache.calcite.config.Lex;
 import org.apache.calcite.jdbc.CalciteConnection;
 import org.apache.calcite.schema.Schema;
 import org.apache.calcite.schema.SchemaPlus;
+import org.apache.calcite.sql.SqlDialect;
+import org.apache.calcite.sql.SqlNode;
+import org.apache.calcite.sql.dialect.MysqlSqlDialect;
+import org.apache.calcite.sql.dialect.MssqlSqlDialect;
+import org.apache.calcite.sql.dialect.OracleSqlDialect;
+import org.apache.calcite.sql.dialect.PostgresqlSqlDialect;
+import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.commons.dbcp2.BasicDataSource;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.context.annotation.Primary;
@@ -197,7 +205,8 @@ public class PlatformCalciteProvider extends CalciteProvider {
     }
 
     /**
-     * 单源预览走三参；平台源跳过方言转换（避免 getJdbc 因 type/URL 不一致报 Illegal jdbcUrl）。
+     * 单源预览走三参。平台源不能走基类 getConnection（Illegal jdbcUrl），
+     * 但仍须做方言转换：否则保留 MySQL 反引号发给达梦/金仓会 Syntax error。
      */
     @Override
     public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap, boolean forSqlbot) throws DEException {
@@ -206,13 +215,57 @@ public class PlatformCalciteProvider extends CalciteProvider {
             return super.transSqlDialect(sql, dsMap, forSqlbot);
         }
         ensureSchemasRegistered(dsMap);
-        return sql;
+        return convertDialectWithoutJdbc(sql, dsMap);
     }
 
     /** 必须重写：否则会落到 CalciteProvider 两参实现（连池），绕过上面的三参平台逻辑。 */
     @Override
     public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
         return transSqlDialect(sql, dsMap, false);
+    }
+
+    /**
+     * 达梦/金仓按 compatMode 选方言（默认 dm=oracle、kingbase=pg）；其余走上游。
+     */
+    @Override
+    public SqlDialect getDialect(DatasourceSchemaDTO coreDatasource) {
+        if (coreDatasource != null && PlatformDatasourceBridge.Compat.supports(coreDatasource.getType())) {
+            return dialectByCompatMode(
+                    coreDatasource, PlatformDatasourceBridge.Compat.defaultFor(coreDatasource.getType()));
+        }
+        return super.getDialect(coreDatasource);
+    }
+
+    private SqlDialect dialectByCompatMode(DatasourceSchemaDTO coreDatasource, String defaultMode) {
+        String mode = PlatformDatasourceBridge.Compat.fromConfiguration(
+                coreDatasource == null ? null : coreDatasource.getConfiguration(), defaultMode);
+        return switch (mode) {
+            case PlatformDatasourceBridge.Compat.MYSQL -> MysqlSqlDialect.DEFAULT;
+            case PlatformDatasourceBridge.Compat.PG -> PostgresqlSqlDialect.DEFAULT;
+            case PlatformDatasourceBridge.Compat.SQLSERVER ->
+                    new MssqlSqlDialect(
+                            MssqlSqlDialect.DEFAULT_CONTEXT,
+                            coreDatasource == null ? null : coreDatasource.getDsVersion());
+            default ->
+                    new OracleSqlDialect(
+                            OracleSqlDialect.DEFAULT_CONTEXT,
+                            coreDatasource == null ? null : coreDatasource.getDsVersion());
+        };
+    }
+
+    /**
+     * 不建 JDBC 连接，仅按类型做 Calcite → 目标方言转换（达梦/金仓见 {@link #getDialect}）。
+     */
+    private String convertDialectWithoutJdbc(String sql, Map<Long, DatasourceSchemaDTO> dsMap) {
+        DatasourceSchemaDTO value = dsMap.entrySet().iterator().next().getValue();
+        try {
+            SqlParser parser = SqlParser.create(sql, SqlParser.Config.DEFAULT.withLex(Lex.JAVA));
+            SqlNode sqlNode = parser.parseStmt();
+            return sqlNode.toSqlString(getDialect(value)).toString();
+        } catch (Exception e) {
+            DEException.throwException(e.getMessage());
+            return sql;
+        }
     }
     private boolean containsPlatformDatasource(Map<Long, DatasourceSchemaDTO> dsMap) {
         if (dsMap == null || dsMap.isEmpty()) {

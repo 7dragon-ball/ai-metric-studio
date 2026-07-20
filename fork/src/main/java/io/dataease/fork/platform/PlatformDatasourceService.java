@@ -12,6 +12,7 @@ import io.dataease.utils.JsonUtil;
 import io.dataease.utils.LogUtil;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,12 +55,20 @@ public class PlatformDatasourceService {
         Map<String, Object> bridge = platformHttp.getExecBridge(platformDsId, null);
         String calciteType = platformBridge.mapPlatformDbTypeToCalcite(String.valueOf(bridge.get("dbType")));
 
+        Map<String, Object> stored = new LinkedHashMap<>(platformBridge.buildStoredConfiguration(platformDsId));
+        if (PlatformDatasourceBridge.Compat.supports(calciteType)) {
+            stored.put(
+                    "compatMode",
+                    PlatformDatasourceBridge.Compat.fromBridge(
+                            bridge, PlatformDatasourceBridge.Compat.defaultFor(calciteType)));
+        }
+
         CoreDatasource datasource = new CoreDatasource();
         datasource.setId(IDUtils.snowID());
         datasource.setPid(0L);
         datasource.setName(StringUtils.defaultIfBlank(displayName, "platform-" + platformDsId));
         datasource.setType(calciteType);
-        datasource.setConfiguration(JsonUtil.toJSONString(platformBridge.buildStoredConfiguration(platformDsId)).toString());
+        datasource.setConfiguration(JsonUtil.toJSONString(stored).toString());
         long now = System.currentTimeMillis();
         datasource.setCreateTime(now);
         datasource.setUpdateTime(now);
@@ -114,6 +123,107 @@ public class PlatformDatasourceService {
             CoreDatasource datasource = coreDatasourceMapper.selectById(forkDsId);
             recoverStatusIfNeeded(datasource);
         }
+    }
+
+    /**
+     * 预览前按 exec-bridge 校正 core_datasource.type / compatMode
+     *（历史误映射或平台改达梦兼容模式后，须在拼 SQL 前落库，否则标识符引号错误）。
+     */
+    public void alignTypesFromExecBridgeForUnion(List<UnionDTO> unions) {
+        Set<Long> forkDsIds = new HashSet<>();
+        collectDatasourceIds(unions, forkDsIds);
+        for (Long forkDsId : forkDsIds) {
+            if (forkDsId == null) {
+                continue;
+            }
+            CoreDatasource datasource = coreDatasourceMapper.selectById(forkDsId);
+            if (datasource == null
+                    || !platformBridge.isPlatformMappedDatasource(datasource.getName(), datasource.getConfiguration())) {
+                continue;
+            }
+            Long platformDsId = platformBridge.resolvePlatformDsId(datasource.getName(), datasource.getConfiguration());
+            if (platformDsId == null) {
+                continue;
+            }
+            try {
+                Map<String, Object> bridge = platformHttp.getExecBridge(platformDsId, null);
+                if (bridge == null || bridge.isEmpty()) {
+                    continue;
+                }
+                String expected = platformBridge.mapPlatformDbTypeToCalcite(
+                        String.valueOf(bridge.getOrDefault("dbType", "mysql")));
+                if (StringUtils.isBlank(expected)) {
+                    continue;
+                }
+                String expectedCompat = null;
+                if (PlatformDatasourceBridge.Compat.supports(expected)) {
+                    String defaultMode = PlatformDatasourceBridge.Compat.defaultFor(expected);
+                    expectedCompat = PlatformDatasourceBridge.Compat.fromBridge(bridge, defaultMode);
+                }
+                boolean typeChanged = !StringUtils.equalsIgnoreCase(expected, datasource.getType());
+                boolean compatChanged = false;
+                Map<String, Object> stored = parseStoredConfiguration(datasource.getConfiguration(), platformDsId);
+                if (expectedCompat != null) {
+                    String defaultMode = PlatformDatasourceBridge.Compat.defaultFor(expected);
+                    String currentCompat = PlatformDatasourceBridge.Compat.fromConfiguration(
+                            datasource.getConfiguration(), defaultMode);
+                    compatChanged = !StringUtils.equals(expectedCompat, currentCompat)
+                            || !stored.containsKey("compatMode");
+                    stored.put("compatMode", expectedCompat);
+                }
+                if (!typeChanged && !compatChanged) {
+                    continue;
+                }
+                LogUtil.info(String.format(
+                        "Align platform datasource type/compat %s→%s compat=%s, forkDsId=%s, platformDsId=%s",
+                        datasource.getType(),
+                        expected,
+                        expectedCompat,
+                        datasource.getId(),
+                        platformDsId));
+                long now = System.currentTimeMillis();
+                UpdateWrapper<CoreDatasource> updateWrapper = new UpdateWrapper<>();
+                updateWrapper.eq("id", datasource.getId());
+                if (typeChanged) {
+                    datasource.setType(expected);
+                    updateWrapper.set("type", expected);
+                }
+                if (typeChanged || compatChanged) {
+                    String configuration = JsonUtil.toJSONString(stored).toString();
+                    datasource.setConfiguration(configuration);
+                    updateWrapper.set("configuration", configuration);
+                }
+                updateWrapper.set("update_time", now);
+                datasource.setUpdateTime(now);
+                coreDatasourceMapper.update(null, updateWrapper);
+            } catch (Exception ex) {
+                LogUtil.warn(String.format(
+                        "Skip type align for forkDsId=%s: %s", datasource.getId(), ex.getMessage()));
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseStoredConfiguration(String configurationJson, Long platformDsId) {
+        Map<String, Object> stored = new LinkedHashMap<>();
+        if (StringUtils.isNotBlank(configurationJson)) {
+            try {
+                Map<?, ?> parsed = JsonUtil.parseObject(configurationJson, Map.class);
+                if (parsed != null) {
+                    for (Map.Entry<?, ?> entry : parsed.entrySet()) {
+                        if (entry.getKey() != null) {
+                            stored.put(String.valueOf(entry.getKey()), entry.getValue());
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // fall through to rebuild minimal stored config
+            }
+        }
+        if (!stored.containsKey(PlatformDatasourceBridge.PLATFORM_DS_ID) && platformDsId != null) {
+            stored.putAll(platformBridge.buildStoredConfiguration(platformDsId));
+        }
+        return stored;
     }
 
     /**

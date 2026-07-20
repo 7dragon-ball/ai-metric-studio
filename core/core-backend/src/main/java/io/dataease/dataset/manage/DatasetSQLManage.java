@@ -418,7 +418,10 @@ public class DatasetSQLManage {
         }
     }
 
-    private DsTypeDTO getDatasourceType(Map<Long, DatasourceSchemaDTO> dsMap, Long datasourceId) {
+    /**
+     * 解析数据源类型与标识符引号。fork 可 override（如达梦/金仓 compatMode）。
+     */
+    protected DsTypeDTO getDatasourceType(Map<Long, DatasourceSchemaDTO> dsMap, Long datasourceId) {
         DatasourceSchemaDTO datasourceSchemaDTO = dsMap.get(datasourceId);
         String type;
         if (datasourceSchemaDTO == null) {

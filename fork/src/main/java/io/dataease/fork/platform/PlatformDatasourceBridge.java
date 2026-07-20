@@ -3,6 +3,7 @@ import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import io.dataease.extensions.datasource.dto.DatasourceDTO;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
+import io.dataease.extensions.datasource.dto.DsTypeDTO;
 import io.dataease.extensions.datasource.vo.DatasourceConfiguration;
 import io.dataease.fork.config.ForkProperties;
 import io.dataease.utils.BeanUtils;
@@ -12,6 +13,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -19,6 +21,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 /**
  * 平台数据源 → Calcite JDBC 的统一解析层（exec-bridge + 短 TTL 缓存）。
+ * 达梦/金仓 compat 解析内聚于此（{@link Compat}），避免再拆 util 文件。
  */
 @Component
 public class PlatformDatasourceBridge {
@@ -179,6 +182,10 @@ public class PlatformDatasourceBridge {
                 bridge.get("username") == null ? null : String.valueOf(bridge.get("username"))));
         config.put("password", StringUtils.defaultString(
                 bridge.get("password") == null ? null : String.valueOf(bridge.get("password"))));
+        // 达梦/金仓：兼容模式影响方言与标识符引号
+        if (Compat.supports(calciteType)) {
+            config.put("compatMode", Compat.fromBridge(bridge, Compat.defaultFor(calciteType)));
+        }
         // 懒加载连接池：避免 DE 默认 50 起步打爆平台库连接
         config.put("initialPoolSize", 1);
         config.put("minPoolSize", 1);
@@ -219,6 +226,105 @@ public class PlatformDatasourceBridge {
         }
         return new IllegalStateException("exec-bridge 解析失败, platformDsId=" + platformDsId + ": " + ex.getMessage(), ex);
     }
+
     private record CachedBridge(Map<String, Object> payload, long expiresAtMs) {
+    }
+
+    /**
+     * 达梦 / 金仓 compatMode → 方言默认值 / 标识符引号。
+     * 内聚在 Bridge，供 CalciteProvider / DatasetSQLManage / Service 共用。
+     */
+    public static final class Compat {
+        public static final String ORACLE = "oracle";
+        public static final String MYSQL = "mysql";
+        public static final String PG = "pg";
+        public static final String SQLSERVER = "sqlserver";
+        public static final String DM_DEFAULT = ORACLE;
+        public static final String KINGBASE_DEFAULT = PG;
+
+        private static final Set<String> SUPPORTED = Set.of(ORACLE, MYSQL, PG, SQLSERVER);
+
+        private Compat() {
+        }
+
+        public static String defaultFor(String calciteType) {
+            if ("kingbase".equalsIgnoreCase(calciteType)) {
+                return KINGBASE_DEFAULT;
+            }
+            return DM_DEFAULT;
+        }
+
+        public static boolean supports(String calciteType) {
+            return "dm".equalsIgnoreCase(calciteType) || "kingbase".equalsIgnoreCase(calciteType);
+        }
+
+        public static String normalize(String raw, String defaultMode) {
+            String fallback = SUPPORTED.contains(defaultMode) ? defaultMode : DM_DEFAULT;
+            if (StringUtils.isBlank(raw)) {
+                return fallback;
+            }
+            String mode = raw.trim().toLowerCase();
+            if ("postgresql".equals(mode) || "postgres".equals(mode) || "kingbase".equals(mode)) {
+                mode = PG;
+            }
+            if ("sql_server".equals(mode) || "mssql".equals(mode)) {
+                mode = SQLSERVER;
+            }
+            return SUPPORTED.contains(mode) ? mode : fallback;
+        }
+
+        public static String fromConfiguration(String configurationJson, String defaultMode) {
+            if (StringUtils.isBlank(configurationJson)) {
+                return normalize(null, defaultMode);
+            }
+            try {
+                Map<?, ?> config = JsonUtil.parseObject(configurationJson, Map.class);
+                if (config == null) {
+                    return normalize(null, defaultMode);
+                }
+                Object mode = config.get("compatMode");
+                if (mode == null) {
+                    mode = config.get("compat_mode");
+                }
+                return normalize(mode == null ? null : String.valueOf(mode), defaultMode);
+            } catch (Exception ignored) {
+                return normalize(null, defaultMode);
+            }
+        }
+
+        public static String fromBridge(Map<String, Object> bridge, String defaultMode) {
+            if (bridge == null || bridge.isEmpty()) {
+                return normalize(null, defaultMode);
+            }
+            Object mode = bridge.get("compatMode");
+            if (mode == null) {
+                mode = bridge.get("compat_mode");
+            }
+            return normalize(mode == null ? null : String.valueOf(mode), defaultMode);
+        }
+
+        public static void applyQuoting(DsTypeDTO dto, String compatMode, String defaultMode) {
+            if (dto == null) {
+                return;
+            }
+            switch (normalize(compatMode, defaultMode)) {
+                case MYSQL -> {
+                    dto.setPrefix("`");
+                    dto.setSuffix("`");
+                }
+                case SQLSERVER -> {
+                    dto.setPrefix("[");
+                    dto.setSuffix("]");
+                }
+                case PG, ORACLE -> {
+                    dto.setPrefix("\"");
+                    dto.setSuffix("\"");
+                }
+                default -> {
+                    dto.setPrefix("\"");
+                    dto.setSuffix("\"");
+                }
+            }
+        }
     }
 }
