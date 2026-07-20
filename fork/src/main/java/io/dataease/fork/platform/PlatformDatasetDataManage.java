@@ -107,14 +107,22 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
     }
 
     /**
+     * 保存 SQL 节点也会走 getTableFields（不是 previewSql），须同样剥 schema 前缀。
+     */
+    @Override
+    public List<DatasetTableFieldDTO> getTableFields(DatasetTableDTO datasetTableDTO) throws Exception {
+        normalizePlatformQualifiedNames(datasetTableDTO);
+        if (isPlatformDbTableRequest(datasetTableDTO)) {
+            return fetchPlatformDbTableFields(datasetTableDTO);
+        }
+        return super.getTableFields(datasetTableDTO);
+    }
+
+    /**
      * FROM/JOIN 中的 {@code configuredSchema.table} → {@code table}，避免 Calcite wrap 成整段表名。
      */
     private void stripConfiguredSchemaFromPreviewSql(PreviewSqlDTO dto, CoreDatasource coreDatasource) {
         if (dto == null || StringUtils.isBlank(dto.getSql()) || coreDatasource == null) {
-            return;
-        }
-        String schema = resolveJdbcSchema(coreDatasource);
-        if (StringUtils.isBlank(schema)) {
             return;
         }
         String sql;
@@ -123,16 +131,81 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
         } catch (IllegalArgumentException ex) {
             sql = dto.getSql();
         }
-        if (StringUtils.isBlank(sql) || !StringUtils.containsIgnoreCase(sql, schema + ".")) {
-            return;
-        }
-        String rewritten = sql.replaceAll(
-                "(?i)\\b" + Pattern.quote(schema) + "\\.([\\w$]+)",
-                "$1");
+        String rewritten = stripSchemaQualifiedTables(sql, resolveJdbcSchema(coreDatasource));
         if (StringUtils.equals(sql, rewritten)) {
             return;
         }
         dto.setSql(Base64.getEncoder().encodeToString(rewritten.getBytes()));
+    }
+
+    /**
+     * 平台源：SQL info / DB 表名里的 schema.table 归一成裸表名（保存、取字段与预览同源）。
+     */
+    private void normalizePlatformQualifiedNames(DatasetTableDTO datasetTableDTO) {
+        if (datasetTableDTO == null || datasetTableDTO.getDatasourceId() == null) {
+            return;
+        }
+        CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasetTableDTO.getDatasourceId());
+        if (coreDatasource == null
+                || !platformBridge.isPlatformMappedDatasource(
+                        coreDatasource.getName(), coreDatasource.getConfiguration())) {
+            return;
+        }
+        String jdbcSchema = resolveJdbcSchema(coreDatasource);
+        DatasetTableInfoDTO tableInfoDTO =
+                JsonUtil.parseObject(datasetTableDTO.getInfo(), DatasetTableInfoDTO.class);
+        if (tableInfoDTO == null) {
+            return;
+        }
+        boolean changed = false;
+        if (StringUtils.equalsIgnoreCase(datasetTableDTO.getType(), DatasetTableType.SQL)
+                && StringUtils.isNotBlank(tableInfoDTO.getSql())) {
+            String sql;
+            try {
+                sql = new String(Base64.getDecoder().decode(tableInfoDTO.getSql()));
+            } catch (IllegalArgumentException ex) {
+                sql = tableInfoDTO.getSql();
+            }
+            String rewritten = stripSchemaQualifiedTables(sql, jdbcSchema);
+            if (!StringUtils.equals(sql, rewritten)) {
+                tableInfoDTO.setSql(Base64.getEncoder().encodeToString(rewritten.getBytes()));
+                changed = true;
+            }
+        }
+        if (StringUtils.isNotBlank(tableInfoDTO.getTable())) {
+            String bare = PlatformCalciteProvider.stripMatchingSchemaPrefix(tableInfoDTO.getTable(), jdbcSchema);
+            if (StringUtils.isBlank(jdbcSchema) && bare.contains(".")) {
+                bare = bare.substring(bare.lastIndexOf('.') + 1);
+            }
+            if (!StringUtils.equals(tableInfoDTO.getTable(), bare)) {
+                tableInfoDTO.setTable(bare);
+                changed = true;
+            }
+        }
+        if (changed) {
+            datasetTableDTO.setInfo(JsonUtil.toJSONString(tableInfoDTO).toString());
+        }
+    }
+
+    /**
+     * 剥表引用前的 schema：优先剥 JDBC 配置的 schema；否则剥 FROM/JOIN 后任意 {@code a.b → b}。
+     */
+    private static String stripSchemaQualifiedTables(String sql, String configuredSchema) {
+        if (StringUtils.isBlank(sql)) {
+            return sql;
+        }
+        String rewritten = sql;
+        if (StringUtils.isNotBlank(configuredSchema)
+                && StringUtils.containsIgnoreCase(sql, configuredSchema + ".")) {
+            rewritten = rewritten.replaceAll(
+                    "(?i)\\b" + Pattern.quote(configuredSchema) + "\\.([\\w$]+)",
+                    "$1");
+        }
+        // 兜底：平台 Calcite 只绑一个 schema，FROM/JOIN 的 schema.table 一律改裸名
+        rewritten = rewritten.replaceAll(
+                "(?i)\\b((?:FROM|JOIN)\\s+)([\\w$]+)\\.([\\w$]+)",
+                "$1$3");
+        return rewritten;
     }
 
     private String resolveJdbcSchema(CoreDatasource coreDatasource) {
@@ -171,14 +244,6 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
         } catch (Exception ex) {
             return null;
         }
-    }
-
-    @Override
-    public List<DatasetTableFieldDTO> getTableFields(DatasetTableDTO datasetTableDTO) throws Exception {
-        if (isPlatformDbTableRequest(datasetTableDTO)) {
-            return fetchPlatformDbTableFields(datasetTableDTO);
-        }
-        return super.getTableFields(datasetTableDTO);
     }
 
     private void enrichPreviewSqlFields(PreviewSqlDTO dto, Map<String, Object> map) {
