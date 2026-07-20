@@ -168,10 +168,26 @@ public class DatasetPublishService {
 
     public Map<String, Object> unpublish(Long datasetId) throws Exception {
         guardNotSyncing(datasetId);
-        Map<String, Object> meta = publishRepository.findPublishMeta(datasetId).orElse(Map.of());
+        Map<String, Object> meta = publishRepository.findPublishMeta(datasetId).orElse(null);
+        if (meta == null) {
+            DEException.throwException("数据集不存在");
+        }
+        String publishStatus = String.valueOf(meta.getOrDefault("publish_status", ""));
         String tableName = String.valueOf(meta.getOrDefault("publish_table_name", ""));
+        // 未发布：幂等返回，避免对空元数据做 unregister/drop
+        if (StringUtils.isBlank(publishStatus)
+                || "null".equalsIgnoreCase(publishStatus)
+                || "unpublished".equalsIgnoreCase(publishStatus)) {
+            return Map.of(
+                    "datasetId", datasetId,
+                    "publishStatus", "unpublished",
+                    "message", "数据集未发布，无需撤回");
+        }
         String schema = String.valueOf(meta.getOrDefault("duckdb_schema", "main"));
-        if (StringUtils.isNotBlank(tableName) && !"null".equals(tableName)) {
+        if (StringUtils.isBlank(schema) || "null".equalsIgnoreCase(schema)) {
+            schema = "main";
+        }
+        if (StringUtils.isNotBlank(tableName) && !"null".equalsIgnoreCase(tableName)) {
             duckDbMaterializer.dropTable(schema, tableName);
         }
         platformHttp.unregisterTopicSet(String.valueOf(datasetId));
@@ -181,7 +197,13 @@ public class DatasetPublishService {
     }
 
     public Map<String, Object> getPublishStatus(Long datasetId) {
-        return publishRepository.findPublishMeta(datasetId).orElse(Map.of("datasetId", datasetId));
+        Map<String, Object> meta = publishRepository.findPublishMeta(datasetId).orElse(null);
+        if (meta == null) {
+            Map<String, Object> empty = new HashMap<>();
+            empty.put("datasetId", datasetId);
+            return empty;
+        }
+        return meta;
     }
 
     private void rollbackPublish(String datasetId, String schema, String tableName, Long topicSetDsId) {

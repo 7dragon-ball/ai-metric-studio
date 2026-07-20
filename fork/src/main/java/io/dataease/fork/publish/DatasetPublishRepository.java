@@ -1,5 +1,6 @@
 package io.dataease.fork.publish;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,16 +27,18 @@ public class DatasetPublishRepository {
                     if (!rs.next()) {
                         return Optional.empty();
                     }
-                    return Optional.of(Map.of(
-                            "id", rs.getLong("id"),
-                            "name", rs.getString("name"),
-                            "publish_status", rs.getString("publish_status"),
-                            "publish_table_name", rs.getString("publish_table_name"),
-                            "topic_set_ds_id", rs.getObject("topic_set_ds_id"),
-                            "duckdb_schema", rs.getString("duckdb_schema"),
-                            "sync_enabled", rs.getObject("sync_enabled"),
-                            "sync_cron", rs.getString("sync_cron"),
-                            "sync_status", rs.getString("sync_status")));
+                    // 未发布时 publish_* 多为 null；Map.of 不允许 null，须用可变 Map
+                    Map<String, Object> meta = new HashMap<>();
+                    meta.put("id", rs.getLong("id"));
+                    meta.put("name", rs.getString("name"));
+                    meta.put("publish_status", rs.getString("publish_status"));
+                    meta.put("publish_table_name", rs.getString("publish_table_name"));
+                    meta.put("topic_set_ds_id", rs.getObject("topic_set_ds_id"));
+                    meta.put("duckdb_schema", rs.getString("duckdb_schema"));
+                    meta.put("sync_enabled", rs.getObject("sync_enabled"));
+                    meta.put("sync_cron", rs.getString("sync_cron"));
+                    meta.put("sync_status", rs.getString("sync_status"));
+                    return Optional.of(meta);
                 },
                 datasetId);
     }
