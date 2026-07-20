@@ -15,6 +15,7 @@ import io.dataease.utils.JsonUtil;
 import io.dataease.utils.LogUtil;
 import jakarta.annotation.Resource;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -63,10 +64,64 @@ public class PlatformDatasetSQLManage extends DatasetSQLManage {
             ChartExtRequest chartExtRequest,
             CoreDatasource coreDatasource,
             boolean isFromDataSet) throws Exception {
+        Map<Long, String> preferredByDsId = new HashMap<>();
         if (dataTableInfoDTO != null) {
+            // 先从 schema.table 提取物理 schema，再剥裸名；避免金仓/PG 落到 public
+            collectPreferredSchemasFromUnion(dataTableInfoDTO.getUnion(), preferredByDsId);
             normalizeUnionQualifiedNames(dataTableInfoDTO.getUnion());
         }
-        return super.getUnionSQLForEdit(dataTableInfoDTO, chartExtRequest, coreDatasource, isFromDataSet);
+        Map<String, Object> sqlMap =
+                super.getUnionSQLForEdit(dataTableInfoDTO, chartExtRequest, coreDatasource, isFromDataSet);
+        platformBridge.stampPreferredSchemasOntoDsMap(extractDsMap(sqlMap), preferredByDsId);
+        return sqlMap;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<Long, DatasourceSchemaDTO> extractDsMap(Map<String, Object> sqlMap) {
+        if (sqlMap == null) {
+            return null;
+        }
+        Object dsMap = sqlMap.get("dsMap");
+        if (dsMap instanceof Map<?, ?> map) {
+            return (Map<Long, DatasourceSchemaDTO>) map;
+        }
+        return null;
+    }
+
+    /** 平台源表名若为 schema.table，记录物理 schema 供 JdbcSchema / currentSchema 绑定。 */
+    private void collectPreferredSchemasFromUnion(List<UnionDTO> unions, Map<Long, String> out) {
+        if (unions == null || unions.isEmpty()) {
+            return;
+        }
+        for (UnionDTO union : unions) {
+            if (union == null) {
+                continue;
+            }
+            collectPreferredSchemaFromTable(union.getCurrentDs(), out);
+            collectPreferredSchemasFromUnion(union.getChildrenDs(), out);
+        }
+    }
+
+    private void collectPreferredSchemaFromTable(DatasetTableDTO datasetTableDTO, Map<Long, String> out) {
+        if (datasetTableDTO == null
+                || datasetTableDTO.getDatasourceId() == null
+                || !StringUtils.equalsIgnoreCase(datasetTableDTO.getType(), DatasetTableType.DB)) {
+            return;
+        }
+        DatasetTableInfoDTO tableInfoDTO =
+                JsonUtil.parseObject(datasetTableDTO.getInfo(), DatasetTableInfoDTO.class);
+        if (tableInfoDTO == null || StringUtils.isBlank(tableInfoDTO.getTable())) {
+            return;
+        }
+        String table = tableInfoDTO.getTable().trim();
+        int dot = table.indexOf('.');
+        if (dot <= 0 || dot >= table.length() - 1) {
+            return;
+        }
+        String physicalSchema = table.substring(0, dot).trim();
+        if (StringUtils.isNotBlank(physicalSchema)) {
+            out.put(datasetTableDTO.getDatasourceId(), physicalSchema);
+        }
     }
 
     /** 递归处理 union 树上每个节点的 info.sql / info.table */

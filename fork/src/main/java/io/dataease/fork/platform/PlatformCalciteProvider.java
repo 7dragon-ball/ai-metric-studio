@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import org.apache.calcite.adapter.jdbc.JdbcSchema;
 import org.apache.calcite.config.Lex;
@@ -52,6 +53,8 @@ import org.springframework.stereotype.Component;
 public class PlatformCalciteProvider extends CalciteProvider {
     private final PlatformDatasourceBridge platformBridge;
     private final PlatformHttpClient platformHttp;
+    /** alias → 已注册的 JDBC catalog(schema)，变化时强制重建连接池 */
+    private final ConcurrentHashMap<String, String> registeredCatalogByAlias = new ConcurrentHashMap<>();
     @Resource
     private EngineManage engineManage;
     @Resource
@@ -317,10 +320,18 @@ public class PlatformCalciteProvider extends CalciteProvider {
                     ds.setSchemaAlias(String.format(SQLConstants.SCHEMA, ds.getId()));
                 }
                 SchemaPlus root = getRootSchema();
-                if (root.getSubSchema(ds.getSchemaAlias()) == null) {
-                    // 父类 buildSchema 走线程池且吞异常，平台源改为同步注册以便暴露真实失败原因
+                String alias = ds.getSchemaAlias();
+                String wantCatalog = StringUtils.defaultIfBlank(readSchemaFromConfiguration(ds.getConfiguration()), "public");
+                String registered = registeredCatalogByAlias.get(alias);
+                boolean missing = root.getSubSchema(alias) == null;
+                boolean catalogChanged = registered != null && !StringUtils.equals(registered, wantCatalog);
+                boolean untracked = !missing && registered == null;
+                if (missing || catalogChanged || untracked) {
+                    // 父类 buildSchema 走线程池且吞异常；catalog 变化时也须重建（金仓多 schema）
                     LogUtil.info("Register platform schema for cross/preview: alias="
-                            + ds.getSchemaAlias() + ", dsId=" + ds.getId() + ", name=" + ds.getName());
+                            + alias + ", dsId=" + ds.getId() + ", name=" + ds.getName()
+                            + ", catalog=" + wantCatalog
+                            + (catalogChanged ? " (catalog changed from " + registered + ")" : ""));
                     registerPlatformSchemaSync(root, ds);
                 }
             } catch (DEException ex) {
@@ -416,6 +427,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
             }
             Schema schema = JdbcSchema.create(rootSchema, alias, dataSource, null, catalog);
             rootSchema.add(alias, schema);
+            registeredCatalogByAlias.put(alias, catalog);
             LogUtil.info("Platform schema registered sync: alias=" + alias + ", ds=" + ds.getName()
                     + ", type=" + type + ", catalog=" + catalog + ", driver=" + driverClass
                     + ", jdbcUrl=" + jdbcUrl);

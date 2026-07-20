@@ -26,6 +26,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class PlatformDatasourceBridge {
     public static final String PLATFORM_DS_ID = "platformDsId";
+    /** 表名 schema.table 解析出的物理 schema，applyBridge 重建配置时优先采用 */
+    public static final String PREFERRED_SCHEMA = "preferredSchema";
     private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {
     }.getType();
     private static final Pattern PLATFORM_DS_ID_PATTERN = Pattern.compile(
@@ -34,9 +36,39 @@ public class PlatformDatasourceBridge {
     private final ForkProperties forkProperties;
     private final Gson gson = new Gson();
     private final ConcurrentHashMap<String, CachedBridge> bridgeCache = new ConcurrentHashMap<>();
+
     public PlatformDatasourceBridge(PlatformHttpClient platformHttp, ForkProperties forkProperties) {
         this.platformHttp = platformHttp;
         this.forkProperties = forkProperties;
+    }
+
+    /**
+     * 将表名解析出的物理 schema 写入 dsMap.configuration，供后续 initConnection → applyBridge 使用。
+     */
+    public void stampPreferredSchemasOntoDsMap(
+            Map<Long, DatasourceSchemaDTO> dsMap, Map<Long, String> preferredByDsId) {
+        if (dsMap == null || dsMap.isEmpty() || preferredByDsId == null || preferredByDsId.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<Long, DatasourceSchemaDTO> entry : dsMap.entrySet()) {
+            String schema = preferredByDsId.get(entry.getKey());
+            DatasourceSchemaDTO ds = entry.getValue();
+            if (StringUtils.isBlank(schema) || ds == null) {
+                continue;
+            }
+            Map<String, Object> config = new LinkedHashMap<>();
+            try {
+                Map<String, Object> existing = gson.fromJson(ds.getConfiguration(), MAP_TYPE);
+                if (existing != null) {
+                    config.putAll(existing);
+                }
+            } catch (Exception ignored) {
+                // replace with preferred only
+            }
+            config.put(PREFERRED_SCHEMA, schema.trim());
+            config.put("schema", schema.trim());
+            ds.setConfiguration(JsonUtil.toJSONString(config).toString());
+        }
     }
     /**
      * Calcite 执行前统一入口：解析 dsMap 中所有 platform 数据源。
@@ -212,13 +244,46 @@ public class PlatformDatasourceBridge {
             }
             // PG/Kingbase：Calcite JdbcSchema 必须用 schema（如 public），不能用 database 名
             Object bridgeSchema = bridge.get("schema");
-            if (bridgeSchema != null && StringUtils.isNotBlank(String.valueOf(bridgeSchema))) {
+            String preferred = readPreferredSchema(ds.getConfiguration());
+            if (StringUtils.isNotBlank(preferred)) {
+                config.put("schema", preferred.trim());
+                config.put(PREFERRED_SCHEMA, preferred.trim());
+                jdbcUrlText = withCurrentSchema(jdbcUrlText, preferred.trim());
+                config.put("jdbcUrl", jdbcUrlText);
+            } else if (bridgeSchema != null && StringUtils.isNotBlank(String.valueOf(bridgeSchema))) {
                 config.put("schema", String.valueOf(bridgeSchema).trim());
             } else if ("pg".equals(calciteType) || "kingbase".equals(calciteType)) {
                 config.put("schema", "public");
             }
         }
         ds.setConfiguration(JsonUtil.toJSONString(config).toString());
+    }
+
+    private String readPreferredSchema(String configuration) {
+        if (StringUtils.isBlank(configuration)) {
+            return null;
+        }
+        try {
+            Map<String, Object> map = gson.fromJson(configuration, MAP_TYPE);
+            if (map == null || map.get(PREFERRED_SCHEMA) == null) {
+                return null;
+            }
+            String schema = String.valueOf(map.get(PREFERRED_SCHEMA)).trim();
+            return StringUtils.isNotBlank(schema) ? schema : null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    /** 写入或替换 JDBC URL 的 currentSchema，避免金仓连接仍落在 public。 */
+    private static String withCurrentSchema(String jdbcUrl, String schema) {
+        if (StringUtils.isBlank(jdbcUrl) || StringUtils.isBlank(schema)) {
+            return jdbcUrl;
+        }
+        if (jdbcUrl.matches("(?i).*[?&]currentSchema=[^&]*.*")) {
+            return jdbcUrl.replaceAll("(?i)([?&]currentSchema=)[^&]*", "$1" + schema);
+        }
+        return jdbcUrl + (jdbcUrl.contains("?") ? "&" : "?") + "currentSchema=" + schema;
     }
     private IllegalStateException wrapBridgeFailure(Long platformDsId, Exception ex) {
         if (ex instanceof IllegalStateException illegalStateException) {
