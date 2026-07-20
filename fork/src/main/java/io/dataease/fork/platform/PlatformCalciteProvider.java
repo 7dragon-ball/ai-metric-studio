@@ -149,10 +149,12 @@ public class PlatformCalciteProvider extends CalciteProvider {
         }
         String tableName = datasourceRequest.getTable() != null ? datasourceRequest.getTable() : null;
         List<Map<String, Object>> tables = platformHttp.listTables(platformDsId, tableName);
+        String configuredSchema = readConfiguredSchema(datasourceRequest);
         List<DatasetTableDTO> result = new ArrayList<>();
         for (Map<String, Object> table : tables) {
             DatasetTableDTO dto = new DatasetTableDTO();
             String tableNameValue = String.valueOf(table.getOrDefault("tableName", table.get("name")));
+            tableNameValue = stripMatchingSchemaPrefix(tableNameValue, configuredSchema);
             Object descriptionObj = table.get("description");
             String description = descriptionObj != null ? String.valueOf(descriptionObj) : null;
             dto.setTableName(tableNameValue);
@@ -484,5 +486,69 @@ public class PlatformCalciteProvider extends CalciteProvider {
             }
         }
         return null;
+    }
+
+    /** 读 JDBC schema：优先 exec-bridge（库中 configuration 通常只有 platformDsId）。 */
+    private String readConfiguredSchema(DatasourceRequest request) {
+        Long platformDsId = resolvePlatformDsId(request);
+        if (platformDsId != null) {
+            try {
+                Map<String, Object> bridge = platformHttp.getExecBridge(platformDsId, null);
+                if (bridge != null && bridge.get("schema") != null) {
+                    String schema = String.valueOf(bridge.get("schema")).trim();
+                    if (StringUtils.isNotBlank(schema)) {
+                        return schema;
+                    }
+                }
+            } catch (Exception ex) {
+                LogUtil.warn("readConfiguredSchema via exec-bridge failed: " + ex.getMessage());
+            }
+        }
+        if (request != null && request.getDatasource() != null) {
+            String fromDs = readSchemaFromConfiguration(request.getDatasource().getConfiguration());
+            if (StringUtils.isNotBlank(fromDs)) {
+                return fromDs;
+            }
+        }
+        if (request != null && request.getDsList() != null) {
+            for (DatasourceSchemaDTO ds : request.getDsList().values()) {
+                String schema = readSchemaFromConfiguration(ds.getConfiguration());
+                if (StringUtils.isNotBlank(schema)) {
+                    return schema;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String readSchemaFromConfiguration(String configuration) {
+        if (StringUtils.isBlank(configuration)) {
+            return null;
+        }
+        try {
+            Map<?, ?> map = (Map<?, ?>) JsonUtil.parseObject(configuration, Map.class);
+            if (map == null || map.get("schema") == null) {
+                return null;
+            }
+            String schema = String.valueOf(map.get("schema")).trim();
+            return StringUtils.isNotBlank(schema) ? schema : null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 平台列表可能仍返回 schema.table；Calcite 侧表为裸名，须剥掉与 configuration.schema 一致的前缀。
+     */
+    static String stripMatchingSchemaPrefix(String tableName, String configuredSchema) {
+        if (StringUtils.isBlank(tableName) || StringUtils.isBlank(configuredSchema)) {
+            return tableName;
+        }
+        String prefix = configuredSchema + ".";
+        if (tableName.regionMatches(true, 0, prefix, 0, prefix.length())
+                && tableName.length() > prefix.length()) {
+            return tableName.substring(prefix.length());
+        }
+        return tableName;
     }
 }

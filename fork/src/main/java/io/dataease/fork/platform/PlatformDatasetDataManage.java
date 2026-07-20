@@ -92,6 +92,8 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
         if (dto != null && dto.getDatasourceId() != null) {
             CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(dto.getDatasourceId());
             platformDatasourceService.recoverStatusIfNeeded(coreDatasource);
+            // 自定义 SQL 若写 schema.table，addSchema 会变成 s_a.`schema.table` 找不到；剥掉与 JDBC schema 一致的前缀
+            stripConfiguredSchemaFromPreviewSql(dto, coreDatasource);
         }
         Map<String, Object> map = super.previewSql(dto);
         if (map != null) {
@@ -102,6 +104,73 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
             }
         }
         return map;
+    }
+
+    /**
+     * FROM/JOIN 中的 {@code configuredSchema.table} → {@code table}，避免 Calcite wrap 成整段表名。
+     */
+    private void stripConfiguredSchemaFromPreviewSql(PreviewSqlDTO dto, CoreDatasource coreDatasource) {
+        if (dto == null || StringUtils.isBlank(dto.getSql()) || coreDatasource == null) {
+            return;
+        }
+        String schema = resolveJdbcSchema(coreDatasource);
+        if (StringUtils.isBlank(schema)) {
+            return;
+        }
+        String sql;
+        try {
+            sql = new String(Base64.getDecoder().decode(dto.getSql()));
+        } catch (IllegalArgumentException ex) {
+            sql = dto.getSql();
+        }
+        if (StringUtils.isBlank(sql) || !StringUtils.containsIgnoreCase(sql, schema + ".")) {
+            return;
+        }
+        String rewritten = sql.replaceAll(
+                "(?i)\\b" + Pattern.quote(schema) + "\\.([\\w$]+)",
+                "$1");
+        if (StringUtils.equals(sql, rewritten)) {
+            return;
+        }
+        dto.setSql(Base64.getEncoder().encodeToString(rewritten.getBytes()));
+    }
+
+    private String resolveJdbcSchema(CoreDatasource coreDatasource) {
+        if (coreDatasource == null) {
+            return null;
+        }
+        Long platformDsId = platformBridge.extractPlatformDsId(coreDatasource.getConfiguration());
+        if (platformDsId == null) {
+            return readSchemaFromStoredConfiguration(coreDatasource.getConfiguration());
+        }
+        try {
+            Map<String, Object> bridge = platformHttp.getExecBridge(platformDsId, null);
+            if (bridge != null && bridge.get("schema") != null) {
+                String schema = String.valueOf(bridge.get("schema")).trim();
+                if (StringUtils.isNotBlank(schema)) {
+                    return schema;
+                }
+            }
+        } catch (Exception ex) {
+            LogUtil.warn("resolveJdbcSchema via exec-bridge failed: " + ex.getMessage());
+        }
+        return readSchemaFromStoredConfiguration(coreDatasource.getConfiguration());
+    }
+
+    private static String readSchemaFromStoredConfiguration(String configuration) {
+        if (StringUtils.isBlank(configuration)) {
+            return null;
+        }
+        try {
+            Map<?, ?> map = (Map<?, ?>) JsonUtil.parseObject(configuration, Map.class);
+            if (map == null || map.get("schema") == null) {
+                return null;
+            }
+            String schema = String.valueOf(map.get("schema")).trim();
+            return StringUtils.isNotBlank(schema) ? schema : null;
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     @Override
