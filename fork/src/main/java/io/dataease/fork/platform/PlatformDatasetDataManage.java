@@ -58,6 +58,9 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
     private final PlatformDatasourceService platformDatasourceService;
 
     @Resource
+    private PlatformDatasetSQLManage platformDatasetSQLManage;
+
+    @Resource
     private DataSourceManage dataSourceManage;
 
     @Resource
@@ -79,7 +82,7 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
             Integer count,
             boolean checkPermission,
             boolean encode) throws Exception {
-        // 先清掉平台源残留 Error，再对齐 type，最后进入 core 的 DatasourceUtils.checkDsStatus
+        // 先清掉平台源残留 Error，再对齐 type；schema.table 归一由 PlatformDatasetSQLManage.getUnionSQLForEdit 统一处理
         if (datasetGroupInfoDTO != null) {
             platformDatasourceService.recoverErrorStatusesForUnion(datasetGroupInfoDTO.getUnion());
             platformDatasourceService.alignTypesFromExecBridgeForUnion(datasetGroupInfoDTO.getUnion());
@@ -111,7 +114,7 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
      */
     @Override
     public List<DatasetTableFieldDTO> getTableFields(DatasetTableDTO datasetTableDTO) throws Exception {
-        normalizePlatformQualifiedNames(datasetTableDTO);
+        platformDatasetSQLManage.normalizePlatformQualifiedNames(datasetTableDTO);
         if (isPlatformDbTableRequest(datasetTableDTO)) {
             return fetchPlatformDbTableFields(datasetTableDTO);
         }
@@ -131,119 +134,12 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
         } catch (IllegalArgumentException ex) {
             sql = dto.getSql();
         }
-        String rewritten = stripSchemaQualifiedTables(sql, resolveJdbcSchema(coreDatasource));
+        String rewritten = PlatformDatasetSQLManage.stripSchemaQualifiedTables(
+                sql, platformDatasetSQLManage.resolveJdbcSchema(coreDatasource));
         if (StringUtils.equals(sql, rewritten)) {
             return;
         }
         dto.setSql(Base64.getEncoder().encodeToString(rewritten.getBytes()));
-    }
-
-    /**
-     * 平台源：SQL info / DB 表名里的 schema.table 归一成裸表名（保存、取字段与预览同源）。
-     */
-    private void normalizePlatformQualifiedNames(DatasetTableDTO datasetTableDTO) {
-        if (datasetTableDTO == null || datasetTableDTO.getDatasourceId() == null) {
-            return;
-        }
-        CoreDatasource coreDatasource = dataSourceManage.getCoreDatasource(datasetTableDTO.getDatasourceId());
-        if (coreDatasource == null
-                || !platformBridge.isPlatformMappedDatasource(
-                        coreDatasource.getName(), coreDatasource.getConfiguration())) {
-            return;
-        }
-        String jdbcSchema = resolveJdbcSchema(coreDatasource);
-        DatasetTableInfoDTO tableInfoDTO =
-                JsonUtil.parseObject(datasetTableDTO.getInfo(), DatasetTableInfoDTO.class);
-        if (tableInfoDTO == null) {
-            return;
-        }
-        boolean changed = false;
-        if (StringUtils.equalsIgnoreCase(datasetTableDTO.getType(), DatasetTableType.SQL)
-                && StringUtils.isNotBlank(tableInfoDTO.getSql())) {
-            String sql;
-            try {
-                sql = new String(Base64.getDecoder().decode(tableInfoDTO.getSql()));
-            } catch (IllegalArgumentException ex) {
-                sql = tableInfoDTO.getSql();
-            }
-            String rewritten = stripSchemaQualifiedTables(sql, jdbcSchema);
-            if (!StringUtils.equals(sql, rewritten)) {
-                tableInfoDTO.setSql(Base64.getEncoder().encodeToString(rewritten.getBytes()));
-                changed = true;
-            }
-        }
-        if (StringUtils.isNotBlank(tableInfoDTO.getTable())) {
-            String bare = PlatformCalciteProvider.stripMatchingSchemaPrefix(tableInfoDTO.getTable(), jdbcSchema);
-            if (StringUtils.isBlank(jdbcSchema) && bare.contains(".")) {
-                bare = bare.substring(bare.lastIndexOf('.') + 1);
-            }
-            if (!StringUtils.equals(tableInfoDTO.getTable(), bare)) {
-                tableInfoDTO.setTable(bare);
-                changed = true;
-            }
-        }
-        if (changed) {
-            datasetTableDTO.setInfo(JsonUtil.toJSONString(tableInfoDTO).toString());
-        }
-    }
-
-    /**
-     * 剥表引用前的 schema：优先剥 JDBC 配置的 schema；否则剥 FROM/JOIN 后任意 {@code a.b → b}。
-     */
-    private static String stripSchemaQualifiedTables(String sql, String configuredSchema) {
-        if (StringUtils.isBlank(sql)) {
-            return sql;
-        }
-        String rewritten = sql;
-        if (StringUtils.isNotBlank(configuredSchema)
-                && StringUtils.containsIgnoreCase(sql, configuredSchema + ".")) {
-            rewritten = rewritten.replaceAll(
-                    "(?i)\\b" + Pattern.quote(configuredSchema) + "\\.([\\w$]+)",
-                    "$1");
-        }
-        // 兜底：平台 Calcite 只绑一个 schema，FROM/JOIN 的 schema.table 一律改裸名
-        rewritten = rewritten.replaceAll(
-                "(?i)\\b((?:FROM|JOIN)\\s+)([\\w$]+)\\.([\\w$]+)",
-                "$1$3");
-        return rewritten;
-    }
-
-    private String resolveJdbcSchema(CoreDatasource coreDatasource) {
-        if (coreDatasource == null) {
-            return null;
-        }
-        Long platformDsId = platformBridge.extractPlatformDsId(coreDatasource.getConfiguration());
-        if (platformDsId == null) {
-            return readSchemaFromStoredConfiguration(coreDatasource.getConfiguration());
-        }
-        try {
-            Map<String, Object> bridge = platformHttp.getExecBridge(platformDsId, null);
-            if (bridge != null && bridge.get("schema") != null) {
-                String schema = String.valueOf(bridge.get("schema")).trim();
-                if (StringUtils.isNotBlank(schema)) {
-                    return schema;
-                }
-            }
-        } catch (Exception ex) {
-            LogUtil.warn("resolveJdbcSchema via exec-bridge failed: " + ex.getMessage());
-        }
-        return readSchemaFromStoredConfiguration(coreDatasource.getConfiguration());
-    }
-
-    private static String readSchemaFromStoredConfiguration(String configuration) {
-        if (StringUtils.isBlank(configuration)) {
-            return null;
-        }
-        try {
-            Map<?, ?> map = (Map<?, ?>) JsonUtil.parseObject(configuration, Map.class);
-            if (map == null || map.get("schema") == null) {
-                return null;
-            }
-            String schema = String.valueOf(map.get("schema")).trim();
-            return StringUtils.isNotBlank(schema) ? schema : null;
-        } catch (Exception ex) {
-            return null;
-        }
     }
 
     private void enrichPreviewSqlFields(PreviewSqlDTO dto, Map<String, Object> map) {
