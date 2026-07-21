@@ -7,7 +7,9 @@ import io.dataease.dataset.constant.DatasetTableType;
 import io.dataease.dataset.manage.DatasetSQLManage;
 import io.dataease.datasource.dao.auto.entity.CoreDatasource;
 import io.dataease.datasource.manage.DataSourceManage;
+import io.dataease.engine.constant.ExtFieldConstant;
 import io.dataease.extensions.datasource.dto.DatasetTableDTO;
+import io.dataease.extensions.datasource.dto.DatasetTableFieldDTO;
 import io.dataease.extensions.datasource.dto.DatasourceSchemaDTO;
 import io.dataease.extensions.datasource.dto.DsTypeDTO;
 import io.dataease.extensions.view.dto.ChartExtRequest;
@@ -16,8 +18,11 @@ import io.dataease.utils.LogUtil;
 import jakarta.annotation.Resource;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.context.annotation.Primary;
@@ -66,6 +71,8 @@ public class PlatformDatasetSQLManage extends DatasetSQLManage {
             boolean isFromDataSet) throws Exception {
         Map<Long, String> preferredByDsId = new HashMap<>();
         if (dataTableInfoDTO != null) {
+            // JOIN 同名列若共用 dataeaseName，内层会出现重复 AS → ambiguous；清冲突后由父类按表重算
+            clearDuplicateDataeaseNames(dataTableInfoDTO);
             // 先从 schema.table 提取物理 schema，再剥裸名；避免金仓/PG 落到 public
             collectPreferredSchemasFromUnion(dataTableInfoDTO.getUnion(), preferredByDsId);
             normalizeUnionQualifiedNames(dataTableInfoDTO.getUnion());
@@ -74,6 +81,109 @@ public class PlatformDatasetSQLManage extends DatasetSQLManage {
                 super.getUnionSQLForEdit(dataTableInfoDTO, chartExtRequest, coreDatasource, isFromDataSet);
         platformBridge.stampPreferredSchemasOntoDsMap(extractDsMap(sqlMap), preferredByDsId);
         return sqlMap;
+    }
+
+    /**
+     * 原始字段 dataeaseName 重复时清空，避免 {@code AS f_xxx} 撞车。
+     * 计算/分组字段别名按 id 生成，一般不冲突，保留不动。
+     */
+    private void clearDuplicateDataeaseNames(DatasetGroupInfoDTO dto) {
+        Set<String> dupes = findDuplicateNormalAliases(dto.getAllFields());
+        findDuplicateNormalAliasesInUnion(dto.getUnion(), dupes);
+        if (dupes.isEmpty()) {
+            return;
+        }
+        LogUtil.warn("clear duplicate dataeaseName aliases before union SQL: " + dupes);
+        clearAliasesOnFields(dto.getAllFields(), dupes);
+        clearAliasesInUnion(dto.getUnion(), dupes);
+    }
+
+    private static Set<String> findDuplicateNormalAliases(List<DatasetTableFieldDTO> fields) {
+        Set<String> dupes = new HashSet<>();
+        if (fields == null || fields.isEmpty()) {
+            return dupes;
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        for (DatasetTableFieldDTO f : fields) {
+            if (f == null || StringUtils.isBlank(f.getDataeaseName())) {
+                continue;
+            }
+            // 仅处理原始字段（extField 空/0）；计算/分组字段别名按 id 生成
+            if (f.getExtField() != null
+                    && !Objects.equals(f.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
+                continue;
+            }
+            counts.merge(f.getDataeaseName(), 1, Integer::sum);
+        }
+        counts.forEach((name, n) -> {
+            if (n != null && n > 1) {
+                dupes.add(name);
+            }
+        });
+        return dupes;
+    }
+
+    private static void findDuplicateNormalAliasesInUnion(List<UnionDTO> unions, Set<String> dupes) {
+        if (unions == null || unions.isEmpty()) {
+            return;
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        collectUnionFieldAliasCounts(unions, counts);
+        counts.forEach((name, n) -> {
+            if (n != null && n > 1) {
+                dupes.add(name);
+            }
+        });
+    }
+
+    private static void collectUnionFieldAliasCounts(List<UnionDTO> unions, Map<String, Integer> counts) {
+        if (unions == null) {
+            return;
+        }
+        for (UnionDTO union : unions) {
+            if (union == null) {
+                continue;
+            }
+            List<DatasetTableFieldDTO> fields = union.getCurrentDsFields();
+            if (fields != null) {
+                for (DatasetTableFieldDTO f : fields) {
+                    if (f == null || StringUtils.isBlank(f.getDataeaseName())) {
+                        continue;
+                    }
+                    if (f.getExtField() != null
+                            && !Objects.equals(f.getExtField(), ExtFieldConstant.EXT_NORMAL)) {
+                        continue;
+                    }
+                    counts.merge(f.getDataeaseName(), 1, Integer::sum);
+                }
+            }
+            collectUnionFieldAliasCounts(union.getChildrenDs(), counts);
+        }
+    }
+
+    private static void clearAliasesOnFields(List<DatasetTableFieldDTO> fields, Set<String> dupes) {
+        if (fields == null || dupes.isEmpty()) {
+            return;
+        }
+        for (DatasetTableFieldDTO f : fields) {
+            if (f != null && f.getDataeaseName() != null && dupes.contains(f.getDataeaseName())) {
+                f.setDataeaseName(null);
+                f.setFieldShortName(null);
+            }
+        }
+    }
+
+    private static void clearAliasesInUnion(List<UnionDTO> unions, Set<String> dupes) {
+        if (unions == null || dupes.isEmpty()) {
+            return;
+        }
+        for (UnionDTO union : unions) {
+            if (union == null) {
+                continue;
+            }
+            clearAliasesOnFields(union.getCurrentDsFields(), dupes);
+            clearAliasesInUnion(union.getChildrenDs(), dupes);
+        }
     }
 
     @SuppressWarnings("unchecked")
