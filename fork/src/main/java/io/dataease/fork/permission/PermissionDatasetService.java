@@ -38,7 +38,8 @@ public class PermissionDatasetService {
             List<Map<String, Object>> list = new ArrayList<>();
             for (CoreDatasetGroup item : page.getRecords()) {
                 Map<String, Object> row = new HashMap<>();
-                row.put("id", item.getId());
+                // 必须用字符串：雪花 Long 超过 JS Number.MAX_SAFE_INTEGER，JSON 数字会丢精度
+                row.put("id", item.getId() == null ? null : String.valueOf(item.getId()));
                 row.put("name", item.getName());
                 row.put("createBy", item.getCreateBy());
                 row.put("creator", item.getCreateBy());
