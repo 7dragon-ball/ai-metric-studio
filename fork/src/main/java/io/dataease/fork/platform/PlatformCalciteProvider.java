@@ -230,7 +230,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
     }
 
     /**
-     * 达梦/金仓按 compatMode 选方言（默认 dm=oracle、kingbase=pg）；其余走上游。
+     * 达梦/金仓按 compatMode 选方言（默认 dm=none→Oracle 方言近似、kingbase=oracle）；其余走上游。
      */
     @Override
     public SqlDialect getDialect(DatasourceSchemaDTO coreDatasource) {
@@ -251,6 +251,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
                     new MssqlSqlDialect(
                             MssqlSqlDialect.DEFAULT_CONTEXT,
                             coreDatasource == null ? null : coreDatasource.getDsVersion());
+            // none / oracle：达梦无兼容与 Oracle 兼容均用 Oracle 方言做 Calcite 转换
             default ->
                     new OracleSqlDialect(
                             OracleSqlDialect.DEFAULT_CONTEXT,

@@ -300,14 +300,17 @@ public class PlatformDatasourceBridge {
      * 内聚在 Bridge，供 CalciteProvider / DatasetSQLManage / Service 共用。
      */
     public static final class Compat {
+        public static final String NONE = "none";
         public static final String ORACLE = "oracle";
         public static final String MYSQL = "mysql";
         public static final String PG = "pg";
         public static final String SQLSERVER = "sqlserver";
-        public static final String DM_DEFAULT = ORACLE;
-        public static final String KINGBASE_DEFAULT = PG;
+        /** 达梦官方 COMPATIBLE_MODE 默认 0（无兼容） */
+        public static final String DM_DEFAULT = NONE;
+        /** 金仓 initdb 默认 Oracle；无「无兼容」 */
+        public static final String KINGBASE_DEFAULT = ORACLE;
 
-        private static final Set<String> SUPPORTED = Set.of(ORACLE, MYSQL, PG, SQLSERVER);
+        private static final Set<String> SUPPORTED = Set.of(NONE, ORACLE, MYSQL, PG, SQLSERVER);
 
         private Compat() {
         }
@@ -335,7 +338,17 @@ public class PlatformDatasourceBridge {
             if ("sql_server".equals(mode) || "mssql".equals(mode)) {
                 mode = SQLSERVER;
             }
-            return SUPPORTED.contains(mode) ? mode : fallback;
+            if ("0".equals(mode) || "native".equals(mode) || "dm".equals(mode)) {
+                mode = NONE;
+            }
+            if (!SUPPORTED.contains(mode)) {
+                return fallback;
+            }
+            // 金仓等不支持无兼容：none 回退到该库默认
+            if (NONE.equals(mode) && !NONE.equals(fallback)) {
+                return fallback;
+            }
+            return mode;
         }
 
         public static String fromConfiguration(String configurationJson, String defaultMode) {
@@ -381,7 +394,7 @@ public class PlatformDatasourceBridge {
                     dto.setPrefix("[");
                     dto.setSuffix("]");
                 }
-                case PG, ORACLE -> {
+                case NONE, PG, ORACLE -> {
                     dto.setPrefix("\"");
                     dto.setSuffix("\"");
                 }
