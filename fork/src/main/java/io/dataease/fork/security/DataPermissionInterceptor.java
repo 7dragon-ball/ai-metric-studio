@@ -6,6 +6,7 @@ import io.dataease.fork.context.ForkUserContext;
 import io.dataease.fork.context.ForkUserContext.Context;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -15,6 +16,7 @@ import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.LongValue;
+import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.expression.StringValue;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
@@ -142,11 +144,13 @@ public class DataPermissionInterceptor implements Interceptor {
             java.util.function.Supplier<Expression> getter,
             java.util.function.Consumer<Expression> setter,
             Expression permissionExpr) {
+        // OR 优先级低于 AND：必须加括号，否则变成 (原条件 AND create_by IN) OR id IN
+        Expression wrapped = new Parenthesis(permissionExpr);
         Expression existingWhere = getter.get();
         if (existingWhere != null) {
-            setter.accept(new AndExpression(existingWhere, permissionExpr));
+            setter.accept(new AndExpression(existingWhere, wrapped));
         } else {
-            setter.accept(permissionExpr);
+            setter.accept(wrapped);
         }
     }
 
@@ -218,13 +222,21 @@ public class DataPermissionInterceptor implements Interceptor {
 
         if (!resource.isEmpty()) {
             Column idCol = new Column(columnTable, "id");
-            List<StringValue> resourceValues = resource.stream()
-                    .filter(StringUtils::isNotBlank)
-                    .map(String::trim)
-                    .map(StringValue::new)
-                    .collect(Collectors.toList());
+            // core_dataset_group.id 是 BIGINT：必须用 LongValue，字符串 IN 会触发 PG
+            // "operator does not exist: bigint = character varying" → MyBatisSystemException
+            List<LongValue> resourceValues = new ArrayList<>();
+            for (String raw : resource) {
+                if (StringUtils.isBlank(raw)) {
+                    continue;
+                }
+                try {
+                    resourceValues.add(new LongValue(Long.parseLong(raw.trim())));
+                } catch (NumberFormatException ex) {
+                    log.warn("Skip non-numeric dataset id in permission filter: {}", raw);
+                }
+            }
             if (!resourceValues.isEmpty()) {
-                ExpressionList<StringValue> resourceExprs = new ExpressionList<>(resourceValues);
+                ExpressionList<LongValue> resourceExprs = new ExpressionList<>(resourceValues);
                 InExpression resourceFilter =
                         new InExpression(idCol, new ParenthesedExpressionList<>(resourceExprs));
 
