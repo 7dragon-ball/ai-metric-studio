@@ -171,13 +171,28 @@ public class PlatformTokenFilter implements Filter {
         return null;
     }
 
-    /** 仅 users.special=1 视为管理员（level=1）。 */
+    /**
+     * 仅 users.special=1 视为管理员（level=1）。
+     * validate 响应经 Gson 反序列化为 Map 时，数字会变成 Double（如 1.0），
+     * 不能用 {@code StringUtils.isNumeric}（对 "1.0" 返回 false）。
+     */
     private static int resolveAdminLevel(Map<String, Object> profile) {
         Object special = profile.get("special");
-        if (special != null && StringUtils.isNumeric(String.valueOf(special))) {
-            return Integer.parseInt(String.valueOf(special)) == 1 ? 1 : 0;
+        if (special == null) {
+            return 0;
         }
-        return 0;
+        if (special instanceof Number) {
+            return ((Number) special).intValue() == 1 ? 1 : 0;
+        }
+        String text = String.valueOf(special).trim();
+        if (text.isEmpty()) {
+            return 0;
+        }
+        try {
+            return Double.parseDouble(text) == 1d ? 1 : 0;
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
     }
 
     private Map<String, Object> validateWithPlatform(String token) {
