@@ -156,16 +156,36 @@ public class PlatformCalciteProvider extends CalciteProvider {
         List<DatasetTableDTO> result = new ArrayList<>();
         for (Map<String, Object> table : tables) {
             DatasetTableDTO dto = new DatasetTableDTO();
-            String tableNameValue = String.valueOf(table.getOrDefault("tableName", table.get("name")));
-            tableNameValue = stripMatchingSchemaPrefix(tableNameValue, configuredSchema);
+            // tableName=物理名，name=展示名；旧接口二者相同
+            String physicalName = firstNonBlank(
+                    table.get("tableName") != null ? String.valueOf(table.get("tableName")) : null,
+                    table.get("table_name") != null ? String.valueOf(table.get("table_name")) : null,
+                    table.get("name") != null ? String.valueOf(table.get("name")) : null);
+            physicalName = stripMatchingSchemaPrefix(physicalName, configuredSchema);
+            String displayName = firstNonBlank(
+                    table.get("name") != null ? String.valueOf(table.get("name")) : null,
+                    table.get("description") != null ? String.valueOf(table.get("description")) : null,
+                    physicalName);
             Object descriptionObj = table.get("description");
             String description = descriptionObj != null ? String.valueOf(descriptionObj) : null;
-            dto.setTableName(tableNameValue);
-            dto.setName(StringUtils.isNotBlank(description) ? description : tableNameValue);
+            dto.setTableName(physicalName);
+            dto.setName(StringUtils.isNotBlank(description) ? description : displayName);
             dto.setType("db");
             result.add(dto);
         }
         return result;
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (StringUtils.isNotBlank(value) && !"null".equalsIgnoreCase(value)) {
+                return value;
+            }
+        }
+        return null;
     }
     @Override
     public List<TableField> fetchTableField(DatasourceRequest datasourceRequest) throws DEException {
@@ -211,7 +231,75 @@ public class PlatformCalciteProvider extends CalciteProvider {
         if (crossDs) {
             ensureSchemasRegistered(dsMap);
         }
-        return super.rebuildSQL(sql, sqlMeta, crossDs, dsMap);
+        String rebuilt = super.rebuildSQL(sql, sqlMeta, crossDs, dsMap);
+        return rewriteDuckdbDisplayNames(dsMap, rebuilt);
+    }
+
+    @Override
+    public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
+        ensureDatasourceSchema(datasourceRequest);
+        if (datasourceRequest != null) {
+            datasourceRequest.setQuery(
+                    rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery()));
+        }
+        return super.jdbcFetchResultField(datasourceRequest);
+    }
+
+    /**
+     * 表多多/主题库侧栏展示名与 DuckDB 物理表名不同；若 SQL 仍带展示名则替换为物理名。
+     */
+    private String rewriteDuckdbDisplayNames(Map<Long, DatasourceSchemaDTO> dsMap, String sql) {
+        if (StringUtils.isBlank(sql) || dsMap == null || dsMap.isEmpty()) {
+            return sql;
+        }
+        DatasourceSchemaDTO ds = dsMap.entrySet().iterator().next().getValue();
+        if (ds == null || !"duckdb".equalsIgnoreCase(ds.getType())) {
+            return sql;
+        }
+        Long platformDsId = platformBridge.extractPlatformDsId(ds.getConfiguration());
+        if (platformDsId == null) {
+            return sql;
+        }
+        try {
+            List<Map<String, Object>> tables = platformHttp.listTables(platformDsId, null);
+            if (tables == null || tables.isEmpty()) {
+                return sql;
+            }
+            List<String[]> replacements = new ArrayList<>();
+            for (Map<String, Object> table : tables) {
+                String display = firstNonBlank(
+                        table.get("name") != null ? String.valueOf(table.get("name")) : null,
+                        table.get("description") != null ? String.valueOf(table.get("description")) : null);
+                String physical = firstNonBlank(
+                        table.get("tableName") != null ? String.valueOf(table.get("tableName")) : null,
+                        table.get("table_name") != null ? String.valueOf(table.get("table_name")) : null);
+                if (StringUtils.isBlank(display) || StringUtils.isBlank(physical) || display.equals(physical)) {
+                    continue;
+                }
+                replacements.add(new String[]{display, physical});
+            }
+            // 长名优先，避免短展示名误伤
+            replacements.sort((a, b) -> Integer.compare(b[0].length(), a[0].length()));
+            String result = sql;
+            for (String[] pair : replacements) {
+                result = replaceDisplayTableToken(result, pair[0], pair[1]);
+            }
+            return result;
+        } catch (Exception ex) {
+            LogUtil.warn("rewriteDuckdbDisplayNames skipped: " + ex.getMessage());
+            return sql;
+        }
+    }
+
+    /** 对齐平台 _replace_display_name_to_table_name：保留原引号，仅替换标识符。 */
+    static String replaceDisplayTableToken(String sql, String displayName, String physicalName) {
+        if (StringUtils.isAnyBlank(sql, displayName, physicalName)) {
+            return sql;
+        }
+        String quoted = java.util.regex.Pattern.quote(displayName);
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+                "(?<![\\w\\u4e00-\\u9fff])([\"'`]?)" + quoted + "\\1(?![\\w\\u4e00-\\u9fff])");
+        return pattern.matcher(sql).replaceAll("$1" + java.util.regex.Matcher.quoteReplacement(physicalName) + "$1");
     }
 
     /**
@@ -282,6 +370,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
             return sql;
         }
     }
+
     private boolean containsPlatformDatasource(Map<Long, DatasourceSchemaDTO> dsMap) {
         if (dsMap == null || dsMap.isEmpty()) {
             return false;
@@ -293,21 +382,19 @@ public class PlatformCalciteProvider extends CalciteProvider {
         }
         return false;
     }
+
     @Override
     public Map<String, Object> fetchResultField(DatasourceRequest datasourceRequest) throws DEException {
         // 跨源走父类直连 Calcite，不会进 jdbcFetchResultField；须先把 dsMap 内所有平台源 schema 注册上
         if (datasourceRequest != null && datasourceRequest.getDsList() != null && !datasourceRequest.getDsList().isEmpty()) {
             platformBridge.resolveExecBridgeConfigs(datasourceRequest.getDsList());
             ensureSchemasRegistered(datasourceRequest.getDsList());
+            datasourceRequest.setQuery(
+                    rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery()));
         }
         return super.fetchResultField(datasourceRequest);
     }
 
-    @Override
-    public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
-        ensureDatasourceSchema(datasourceRequest);
-        return super.jdbcFetchResultField(datasourceRequest);
-    }
     private void ensureDatasourceSchema(DatasourceRequest request) {
         if (request == null || request.getDsList() == null || request.getDsList().isEmpty()) {
             return;
