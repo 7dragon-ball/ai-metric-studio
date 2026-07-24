@@ -246,7 +246,8 @@ public class PlatformCalciteProvider extends CalciteProvider {
             ensureSchemasRegistered(dsMap);
         }
         String rebuilt = super.rebuildSQL(sql, sqlMeta, crossDs, dsMap);
-        return rewriteDuckdbDisplayNames(dsMap, rebuilt);
+        rebuilt = rewriteDuckdbDisplayNames(dsMap, rebuilt);
+        return rewriteStaleSchemaAliasInQuery(dsMap, rebuilt);
     }
 
     @Override
@@ -260,9 +261,38 @@ public class PlatformCalciteProvider extends CalciteProvider {
         ensureDatasourceSchema(datasourceRequest);
         if (datasourceRequest != null) {
             datasourceRequest.setQuery(
-                    rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery()));
+                    rewriteStaleSchemaAliasInQuery(
+                            datasourceRequest.getDsList(),
+                            rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery())));
         }
         return super.jdbcFetchResultField(datasourceRequest);
+    }
+
+    /**
+     * 兜底：单源 JDBC 执行前，若 SQL 仍带 s_a_{id} 且 config 已有物理 schema，则替换。
+     * 避免 stampPreferredSchemas 与 replaceSchemaAlias 时序问题漏到执行层。
+     */
+    private String rewriteStaleSchemaAliasInQuery(Map<Long, DatasourceSchemaDTO> dsMap, String sql) {
+        if (StringUtils.isBlank(sql) || dsMap == null || dsMap.isEmpty()) {
+            return sql;
+        }
+        String result = sql;
+        for (Map.Entry<Long, DatasourceSchemaDTO> entry : dsMap.entrySet()) {
+            Long dsId = entry.getKey();
+            DatasourceSchemaDTO ds = entry.getValue();
+            if (dsId == null || ds == null) {
+                continue;
+            }
+            String physical = readSchemaFromConfiguration(ds.getConfiguration());
+            if (StringUtils.isBlank(physical)) {
+                continue;
+            }
+            String calciteAlias = String.format(SQLConstants.SCHEMA, dsId);
+            if (result.contains(calciteAlias)) {
+                result = result.replace(calciteAlias, physical.trim());
+            }
+        }
+        return result;
     }
 
     /**
@@ -575,7 +605,9 @@ public class PlatformCalciteProvider extends CalciteProvider {
             }
             ensureSchemasRegistered(datasourceRequest.getDsList());
             datasourceRequest.setQuery(
-                    rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery()));
+                    rewriteStaleSchemaAliasInQuery(
+                            datasourceRequest.getDsList(),
+                            rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery())));
         }
         return super.fetchResultField(datasourceRequest);
     }
@@ -843,6 +875,8 @@ public class PlatformCalciteProvider extends CalciteProvider {
             String schema = String.valueOf(map.get("schema")).trim();
             return StringUtils.isNotBlank(schema) ? schema : null;
         } catch (Exception ex) {
+            // 可选字段解析失败：按「无 schema」处理，不中断预览主流程
+            LogUtil.warn("readSchemaFromConfiguration failed: " + ex.getMessage());
             return null;
         }
     }

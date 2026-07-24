@@ -79,8 +79,76 @@ public class PlatformDatasetSQLManage extends DatasetSQLManage {
         }
         Map<String, Object> sqlMap =
                 super.getUnionSQLForEdit(dataTableInfoDTO, chartExtRequest, coreDatasource, isFromDataSet);
-        platformBridge.stampPreferredSchemasOntoDsMap(extractDsMap(sqlMap), preferredByDsId);
+        Map<Long, DatasourceSchemaDTO> dsMap = extractDsMap(sqlMap);
+        platformBridge.stampPreferredSchemasOntoDsMap(dsMap, preferredByDsId);
+        // putObj2Map 时平台源 config 常无 schema → SQL 用了 s_a_{id}；
+        // stamp 之后 config 有了 schema，上游 replaceSchemaAlias 会「有 schema 则不剥别名」，
+        // 导致金仓 JDBC 收到 s_a_xxx.products。须把 SQL / schemaAlias 改成真实 schema。
+        rewriteStaleCalciteSchemaAliases(sqlMap, dsMap, preferredByDsId);
         return sqlMap;
+    }
+
+    /**
+     * 将遗留的 {@code s_a_{dsId}} 替换为物理 schema，并同步 DatasourceSchemaDTO.schemaAlias。
+     */
+    private void rewriteStaleCalciteSchemaAliases(
+            Map<String, Object> sqlMap,
+            Map<Long, DatasourceSchemaDTO> dsMap,
+            Map<Long, String> preferredByDsId) {
+        if (sqlMap == null || dsMap == null || dsMap.isEmpty()) {
+            return;
+        }
+        Object sqlObj = sqlMap.get("sql");
+        if (!(sqlObj instanceof String sql) || StringUtils.isBlank(sql)) {
+            return;
+        }
+        String rewritten = sql;
+        for (Map.Entry<Long, DatasourceSchemaDTO> entry : dsMap.entrySet()) {
+            Long dsId = entry.getKey();
+            DatasourceSchemaDTO ds = entry.getValue();
+            if (dsId == null || ds == null) {
+                continue;
+            }
+            String physical = preferredByDsId != null ? preferredByDsId.get(dsId) : null;
+            if (StringUtils.isBlank(physical)) {
+                physical = readSchemaFromConfiguration(ds.getConfiguration());
+            }
+            if (StringUtils.isBlank(physical)) {
+                continue;
+            }
+            physical = physical.trim();
+            String calciteAlias = String.format(io.dataease.constant.SQLConstants.SCHEMA, dsId);
+            if (rewritten.contains(calciteAlias)) {
+                rewritten = rewritten.replace(calciteAlias, physical);
+            }
+            // 与 SQL 一致，避免后续再按 s_a_ 拼装
+            if (StringUtils.equals(ds.getSchemaAlias(), calciteAlias)
+                    || StringUtils.isBlank(ds.getSchemaAlias())) {
+                ds.setSchemaAlias(physical);
+            }
+        }
+        if (!StringUtils.equals(sql, rewritten)) {
+            sqlMap.put("sql", rewritten);
+            LogUtil.info("rewrote stale Calcite schema aliases in union SQL for platform datasource");
+        }
+    }
+
+    private static String readSchemaFromConfiguration(String configuration) {
+        if (StringUtils.isBlank(configuration)) {
+            return null;
+        }
+        try {
+            Map<?, ?> map = JsonUtil.parseObject(configuration, Map.class);
+            if (map == null || map.get("schema") == null) {
+                return null;
+            }
+            String schema = String.valueOf(map.get("schema")).trim();
+            return StringUtils.isNotBlank(schema) ? schema : null;
+        } catch (Exception ex) {
+            // 可选字段：坏 JSON 视为无 schema，由调用方跳过改写
+            LogUtil.warn("readSchemaFromConfiguration failed: " + ex.getMessage());
+            return null;
+        }
     }
 
     /**
