@@ -64,8 +64,16 @@ docker build --platform "linux/${MS_ARCH}" \
   exit 1
 }
 
-docker tag "${REGISTRY_IMAGE}" "${ARCH_IMAGE}"
 docker tag "${REGISTRY_IMAGE}" "${LOCAL_IMAGE}"
+
+# 浮动架构标签仅 test 分支覆盖，供 simple-etl deploy 默认拉取；
+# 非 test 联调请用版本号标签，或 ETL 打包时设置 METRIC_BACKEND_IMAGE
+SAFE_BRANCH=$(echo "${BRANCH_NAME:-}" | tr '/' '-')
+UPDATE_ARCH_TAG=false
+if [ "${SAFE_BRANCH}" = "test" ]; then
+  UPDATE_ARCH_TAG=true
+  docker tag "${REGISTRY_IMAGE}" "${ARCH_IMAGE}"
+fi
 
 if [ "${PUSH_IMAGE:-true}" != "true" ]; then
   echo "PUSH_IMAGE=false，跳过推送"
@@ -74,7 +82,12 @@ fi
 
 echo "=== 推送镜像到 Registry ==="
 docker push "${REGISTRY_IMAGE}" || { echo "错误: 推送镜像失败"; exit 1; }
-docker push "${ARCH_IMAGE}" || { echo "错误: 推送架构标签失败"; exit 1; }
+if [ "${UPDATE_ARCH_TAG}" = "true" ]; then
+  echo "分支为 test，更新浮动架构标签: ${ARCH_IMAGE}"
+  docker push "${ARCH_IMAGE}" || { echo "错误: 推送架构标签失败"; exit 1; }
+else
+  echo "分支为 '${BRANCH_NAME:-unknown}'（非 test），跳过浮动架构标签 ${ARCH_IMAGE}（simple-etl 默认仍拉 test 产物）"
+fi
 
 WORK_DIR="/tmp/build-${MS_PROJECT_NAME}-${MS_VERSION}"
 mkdir -p "${WORK_DIR}"
@@ -98,13 +111,15 @@ if [ -n "${BUILD_NUMBER:-}" ]; then
 
   echo "=== 清理本地镜像 ==="
   docker rmi "${REGISTRY_IMAGE}" 2>/dev/null || true
-  docker rmi "${ARCH_IMAGE}" 2>/dev/null || true
+  if [ "${UPDATE_ARCH_TAG}" = "true" ]; then
+    docker rmi "${ARCH_IMAGE}" 2>/dev/null || true
+  fi
   docker rmi "${LOCAL_IMAGE}" 2>/dev/null || true
 fi
 
 cat <<EOF
 === 构建完成 ===
   - 镜像: ${REGISTRY_IMAGE}
-  - 架构标签: ${ARCH_IMAGE}（simple-etl deploy 拉取此标签）
+  - 架构标签: $([ "${UPDATE_ARCH_TAG}" = "true" ] && echo "${ARCH_IMAGE}（已更新，simple-etl deploy 默认拉取）" || echo "未更新（非 test；联调请用上方版本号标签或 METRIC_BACKEND_IMAGE）")
   - 文件: ${TAR_NAME}
 EOF
