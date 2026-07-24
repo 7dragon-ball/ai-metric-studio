@@ -81,17 +81,19 @@ public class PlatformDatasetSQLManage extends DatasetSQLManage {
                 super.getUnionSQLForEdit(dataTableInfoDTO, chartExtRequest, coreDatasource, isFromDataSet);
         Map<Long, DatasourceSchemaDTO> dsMap = extractDsMap(sqlMap);
         platformBridge.stampPreferredSchemasOntoDsMap(dsMap, preferredByDsId);
-        // putObj2Map 时平台源 config 常无 schema → SQL 用了 s_a_{id}；
-        // stamp 之后 config 有了 schema，上游 replaceSchemaAlias 会「有 schema 则不剥别名」，
-        // 导致金仓 JDBC 收到 s_a_xxx.products。须把 SQL / schemaAlias 改成真实 schema。
-        rewriteStaleCalciteSchemaAliases(sqlMap, dsMap, preferredByDsId);
+        // 仅单源：跨源 Calcite 联邦必须保留 s_a_{id}，改成 public 会报 Object 'public' not found
+        boolean crossDs = dataTableInfoDTO != null && Boolean.TRUE.equals(dataTableInfoDTO.getIsCross())
+                || (dsMap != null && dsMap.size() > 1);
+        if (!crossDs) {
+            rewriteStaleCalciteSchemaAliases(sqlMap, dsMap, preferredByDsId);
+        }
         return sqlMap;
     }
 
     /**
-     * 将 SQL 中遗留的 {@code s_a_{dsId}} 替换为物理 schema。
-     * 注意：不要改 DatasourceSchemaDTO.schemaAlias——连接池按 s_a_{id} 取连接
-     * （{@code CalciteProvider#getConnectionFromPool}），改成物理名会导致「请检查数据源的有效性」。
+     * 单源 JDBC：将 SQL 中遗留的 {@code s_a_{dsId}} 替换为物理 schema。
+     * 跨源禁止调用——Calcite 根 schema 下注册的是 s_a_{id}。
+     * 也不要改 DatasourceSchemaDTO.schemaAlias（连接池按 s_a_{id} 取连接）。
      */
     private void rewriteStaleCalciteSchemaAliases(
             Map<String, Object> sqlMap,

@@ -247,7 +247,11 @@ public class PlatformCalciteProvider extends CalciteProvider {
         }
         String rebuilt = super.rebuildSQL(sql, sqlMeta, crossDs, dsMap);
         rebuilt = rewriteDuckdbDisplayNames(dsMap, rebuilt);
-        return rewriteStaleSchemaAliasInQuery(dsMap, rebuilt);
+        // 跨源必须保留 s_a_{id} 给 Calcite；仅单源 JDBC 才换成物理 schema
+        if (!crossDs) {
+            rebuilt = rewriteStaleSchemaAliasInQuery(dsMap, rebuilt);
+        }
+        return rebuilt;
     }
 
     @Override
@@ -260,17 +264,19 @@ public class PlatformCalciteProvider extends CalciteProvider {
         }
         ensureDatasourceSchema(datasourceRequest);
         if (datasourceRequest != null) {
-            datasourceRequest.setQuery(
-                    rewriteStaleSchemaAliasInQuery(
-                            datasourceRequest.getDsList(),
-                            rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery())));
+            String query = rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery());
+            // jdbcFetchResultField 本身是单源路径；仍避免误伤
+            if (!Boolean.TRUE.equals(datasourceRequest.getIsCross())) {
+                query = rewriteStaleSchemaAliasInQuery(datasourceRequest.getDsList(), query);
+            }
+            datasourceRequest.setQuery(query);
         }
         return super.jdbcFetchResultField(datasourceRequest);
     }
 
     /**
-     * 兜底：单源 JDBC 执行前，若 SQL 仍带 s_a_{id} 且 config 已有物理 schema，则替换。
-     * 避免 stampPreferredSchemas 与 replaceSchemaAlias 时序问题漏到执行层。
+     * 单源 JDBC 兜底：SQL 仍带 s_a_{id} 且 config 已有物理 schema 时替换。
+     * 跨源禁止：Calcite 只认注册名 s_a_{id}。
      */
     private String rewriteStaleSchemaAliasInQuery(Map<Long, DatasourceSchemaDTO> dsMap, String sql) {
         if (StringUtils.isBlank(sql) || dsMap == null || dsMap.isEmpty()) {
@@ -604,10 +610,11 @@ public class PlatformCalciteProvider extends CalciteProvider {
                 DEException.throwException("表多多/主题库暂不支持与其它数据源跨源预览，请改用单源");
             }
             ensureSchemasRegistered(datasourceRequest.getDsList());
-            datasourceRequest.setQuery(
-                    rewriteStaleSchemaAliasInQuery(
-                            datasourceRequest.getDsList(),
-                            rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery())));
+            String query = rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery());
+            if (!Boolean.TRUE.equals(datasourceRequest.getIsCross())) {
+                query = rewriteStaleSchemaAliasInQuery(datasourceRequest.getDsList(), query);
+            }
+            datasourceRequest.setQuery(query);
         }
         return super.fetchResultField(datasourceRequest);
     }
