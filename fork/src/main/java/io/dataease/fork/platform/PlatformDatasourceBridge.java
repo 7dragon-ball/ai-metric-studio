@@ -203,6 +203,18 @@ public class PlatformDatasourceBridge {
         String calciteType = mapPlatformDbTypeToCalcite(platformDbType);
         ds.setType(calciteType);
         String jdbcUrlText = String.valueOf(jdbcUrl);
+        // DuckDB 文件由平台/Metric 共享挂载，但容器内路径不同：
+        // platform 常为 /ai-platform/data/...，Metric 使用 MS_DUCKDB_PATH（默认 /app/data/...）。
+        // 必须改写为本地路径，否则会出现 Cannot open file "/ai-platform/data/storage.duckdb"。
+        if ("duckdb".equals(calciteType)) {
+            String localPath = StringUtils.trimToEmpty(forkProperties.getDuckdbPath());
+            if (StringUtils.isBlank(localPath)) {
+                throw new IllegalStateException("MS_DUCKDB_PATH / fork.duckdb-path 未配置");
+            }
+            jdbcUrlText = localPath.startsWith("jdbc:duckdb:")
+                    ? localPath
+                    : "jdbc:duckdb:" + localPath.replace("\\", "/");
+        }
         Map<String, Object> config = new LinkedHashMap<>();
         config.put(PLATFORM_DS_ID, platformDsId);
         config.put("type", calciteType);
