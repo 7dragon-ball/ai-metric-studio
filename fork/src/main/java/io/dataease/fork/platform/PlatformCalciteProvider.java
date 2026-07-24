@@ -235,10 +235,14 @@ public class PlatformCalciteProvider extends CalciteProvider {
     }
 
     /**
-     * 达梦/金仓按 compatMode 选方言（默认 dm=none→Oracle 方言近似、kingbase=oracle）；其余走上游。
+     * 达梦/金仓按 compatMode 选方言（默认 dm=none→Oracle 方言近似、kingbase=oracle）；
+     * DuckDB 必须用双引号标识符（PG 方言）：反引号会报 syntax error at or near "."。
      */
     @Override
     public SqlDialect getDialect(DatasourceSchemaDTO coreDatasource) {
+        if (coreDatasource != null && "duckdb".equalsIgnoreCase(coreDatasource.getType())) {
+            return PostgresqlSqlDialect.DEFAULT;
+        }
         if (coreDatasource != null && PlatformDatasourceBridge.Compat.supports(coreDatasource.getType())) {
             return dialectByCompatMode(
                     coreDatasource, PlatformDatasourceBridge.Compat.defaultFor(coreDatasource.getType()));

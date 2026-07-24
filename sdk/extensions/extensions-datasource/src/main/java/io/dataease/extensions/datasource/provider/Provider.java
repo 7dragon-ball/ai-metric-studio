@@ -261,6 +261,10 @@ public abstract class Provider {
             case h2:
                 sqlDialect = H2SqlDialect.DEFAULT;
                 break;
+            case duckdb:
+                // DuckDB 不接受 MySQL 反引号，标识符须双引号（与 PG 一致）
+                sqlDialect = PostgresqlSqlDialect.DEFAULT;
+                break;
             case es:
                 sqlDialect = EsSqlDialect.DEFAULT;
                 break;
