@@ -638,11 +638,10 @@ public class PlatformCalciteProvider extends CalciteProvider {
                 continue;
             }
             try {
-                if (StringUtils.isBlank(ds.getSchemaAlias())) {
-                    ds.setSchemaAlias(String.format(SQLConstants.SCHEMA, ds.getId()));
-                }
+                // 连接池查找写死 s_a_{dsId}；即使 SQL/config 用物理 schema，注册名也必须是 s_a_
+                String alias = String.format(SQLConstants.SCHEMA, ds.getId());
+                ds.setSchemaAlias(alias);
                 SchemaPlus root = getRootSchema();
-                String alias = ds.getSchemaAlias();
                 String wantCatalog = StringUtils.defaultIfBlank(readSchemaFromConfiguration(ds.getConfiguration()), "public");
                 String registered = registeredCatalogByAlias.get(alias);
                 boolean missing = root.getSubSchema(alias) == null;

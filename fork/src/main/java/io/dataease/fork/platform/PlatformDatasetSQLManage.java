@@ -89,7 +89,9 @@ public class PlatformDatasetSQLManage extends DatasetSQLManage {
     }
 
     /**
-     * 将遗留的 {@code s_a_{dsId}} 替换为物理 schema，并同步 DatasourceSchemaDTO.schemaAlias。
+     * 将 SQL 中遗留的 {@code s_a_{dsId}} 替换为物理 schema。
+     * 注意：不要改 DatasourceSchemaDTO.schemaAlias——连接池按 s_a_{id} 取连接
+     * （{@code CalciteProvider#getConnectionFromPool}），改成物理名会导致「请检查数据源的有效性」。
      */
     private void rewriteStaleCalciteSchemaAliases(
             Map<String, Object> sqlMap,
@@ -120,11 +122,6 @@ public class PlatformDatasetSQLManage extends DatasetSQLManage {
             String calciteAlias = String.format(io.dataease.constant.SQLConstants.SCHEMA, dsId);
             if (rewritten.contains(calciteAlias)) {
                 rewritten = rewritten.replace(calciteAlias, physical);
-            }
-            // 与 SQL 一致，避免后续再按 s_a_ 拼装
-            if (StringUtils.equals(ds.getSchemaAlias(), calciteAlias)
-                    || StringUtils.isBlank(ds.getSchemaAlias())) {
-                ds.setSchemaAlias(physical);
             }
         }
         if (!StringUtils.equals(sql, rewritten)) {
