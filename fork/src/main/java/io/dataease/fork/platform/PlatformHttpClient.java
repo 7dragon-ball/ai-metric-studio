@@ -6,6 +6,7 @@ import io.dataease.fork.auth.ForkInnerAuth;
 import io.dataease.fork.config.ForkProperties;
 import io.dataease.fork.context.ForkRequestContext;
 import java.lang.reflect.Type;
+import java.net.URI;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -53,13 +54,11 @@ public class PlatformHttpClient {
     }.getType();
 
     public Map<String, Object> getMap(String path, Map<String, String> query) {
-        String url = buildUrl(path, query);
-        return unwrap(exchange(url, HttpMethod.GET, null));
+        return unwrap(exchange(buildUri(path, query), HttpMethod.GET, null));
     }
 
     public List<Map<String, Object>> getList(String path, Map<String, String> query) {
-        String url = buildUrl(path, query);
-        Map<String, Object> body = parseBody(exchange(url, HttpMethod.GET, null));
+        Map<String, Object> body = parseBody(exchange(buildUri(path, query), HttpMethod.GET, null));
         if (body == null) {
             return Collections.emptyList();
         }
@@ -71,16 +70,16 @@ public class PlatformHttpClient {
     }
 
     public Map<String, Object> postMap(String path, Object payload) {
-        String url = buildUrl(path, Collections.emptyMap());
-        return unwrap(exchange(url, HttpMethod.POST, payload));
+        return unwrap(exchange(buildUri(path, Collections.emptyMap()), HttpMethod.POST, payload));
     }
 
-    private String exchange(String url, HttpMethod method, Object payload) {
+    private String exchange(URI uri, HttpMethod method, Object payload) {
         try {
             HttpEntity<?> entity = payload == null
                     ? new HttpEntity<>(jsonHeaders())
                     : new HttpEntity<>(gson.toJson(payload), jsonHeaders());
-            ResponseEntity<String> response = restTemplate.exchange(url, method, entity, String.class);
+            // 必须传 URI：若传已 encode 的 String，RestTemplate 可能对中文 query 二次编码
+            ResponseEntity<String> response = restTemplate.exchange(uri, method, entity, String.class);
             return response.getBody();
         } catch (org.springframework.web.client.RestClientResponseException ex) {
             String remoteMsg = extractPlatformMessage(ex.getResponseBodyAsString());
@@ -161,7 +160,7 @@ public class PlatformHttpClient {
         throw new IllegalStateException("Platform API error (code=" + code + "): " + message);
     }
 
-    private String buildUrl(String path, Map<String, String> query) {
+    private URI buildUri(String path, Map<String, String> query) {
         Map<String, String> mergedQuery = new HashMap<>();
         if (query != null) {
             mergedQuery.putAll(query);
@@ -170,7 +169,7 @@ public class PlatformHttpClient {
         String normalizedPath = normalizeInnerPath(path);
         UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(base).path(normalizedPath);
         mergedQuery.forEach(builder::queryParam);
-        return builder.build().encode().toUriString();
+        return builder.build().encode().toUri();
     }
 
     /** 平台 Inner API 挂载在 {BASELINE_CONTEXT}/api/inner */

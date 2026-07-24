@@ -180,6 +180,11 @@ public class PlatformCalciteProvider extends CalciteProvider {
             return super.fetchTableField(datasourceRequest);
         }
         List<Map<String, Object>> columns = platformHttp.listColumns(platformDsId, tableName);
+        if (columns == null || columns.isEmpty()) {
+            // 勿静默返回 []：前端会当成成功并展示「字段选择(0/0)」
+            DEException.throwException(
+                    "表「" + tableName + "」未获取到字段，请确认表多多/主题库中已配置列结构，或重新导入数据");
+        }
         List<TableField> fields = new ArrayList<>();
         for (Map<String, Object> column : columns) {
             TableField field = new TableField();
