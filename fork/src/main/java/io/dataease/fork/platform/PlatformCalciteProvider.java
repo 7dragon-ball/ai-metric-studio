@@ -25,9 +25,13 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.calcite.adapter.jdbc.JdbcSchema;
 import org.apache.calcite.config.Lex;
@@ -51,6 +55,9 @@ import org.springframework.stereotype.Component;
 @Primary
 @Component("calciteProvider")
 public class PlatformCalciteProvider extends CalciteProvider {
+    private static final Pattern FETCH_NEXT_PATTERN = Pattern.compile(
+            "(?i)\\bOFFSET\\s+(\\d+)\\s+ROWS\\s+FETCH\\s+NEXT\\s+(\\d+)\\s+ROWS\\s+ONLY");
+
     private final PlatformDatasourceBridge platformBridge;
     private final PlatformHttpClient platformHttp;
     /** alias → 已注册的 JDBC catalog(schema)，变化时强制重建连接池 */
@@ -194,8 +201,15 @@ public class PlatformCalciteProvider extends CalciteProvider {
             return super.fetchTableField(datasourceRequest);
         }
         String tableName = datasourceRequest.getTable();
-        // 自定义 SQL：仅带 query、无物理表名，走 Calcite 执行 LIMIT 0 解析字段
+        // 自定义 SQL：无物理表名 → 平台执行 LIMIT 0 解析字段（勿 JDBC 打开共享 DuckDB）
         if (StringUtils.isBlank(tableName)) {
+            if (isPlatformDuckdbRequest(datasourceRequest)) {
+                platformBridge.resolveExecBridgeConfigs(datasourceRequest.getDsList());
+                Map<String, Object> preview = fetchDuckdbViaPlatform(wrapLimitZero(datasourceRequest));
+                @SuppressWarnings("unchecked")
+                List<TableField> fields = (List<TableField>) preview.getOrDefault("fields", List.of());
+                return fields;
+            }
             ensureDatasourceSchema(datasourceRequest);
             return super.fetchTableField(datasourceRequest);
         }
@@ -227,8 +241,8 @@ public class PlatformCalciteProvider extends CalciteProvider {
     @Override
     public String rebuildSQL(String sql, SQLMeta sqlMeta, boolean crossDs, Map<Long, DatasourceSchemaDTO> dsMap) {
         platformBridge.resolveExecBridgeConfigs(dsMap);
-        // 跨源：基类 rebuildSQL 直接 return sql，不进 transSqlDialect，须在此注册
-        if (crossDs) {
+        // 跨源：基类 rebuildSQL 直接 return sql，不进 transSqlDialect；非 duckdb 须注册
+        if (crossDs && !isAllPlatformDuckdb(dsMap)) {
             ensureSchemasRegistered(dsMap);
         }
         String rebuilt = super.rebuildSQL(sql, sqlMeta, crossDs, dsMap);
@@ -237,12 +251,173 @@ public class PlatformCalciteProvider extends CalciteProvider {
 
     @Override
     public Map<String, Object> jdbcFetchResultField(DatasourceRequest datasourceRequest) throws DEException {
+        if (datasourceRequest != null && datasourceRequest.getDsList() != null) {
+            platformBridge.resolveExecBridgeConfigs(datasourceRequest.getDsList());
+        }
+        if (isPlatformDuckdbRequest(datasourceRequest)) {
+            return fetchDuckdbViaPlatform(datasourceRequest);
+        }
         ensureDatasourceSchema(datasourceRequest);
         if (datasourceRequest != null) {
             datasourceRequest.setQuery(
                     rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery()));
         }
         return super.jdbcFetchResultField(datasourceRequest);
+    }
+
+    /**
+     * 方案 A：表多多/主题库 SQL 只走平台 HTTP，Metric 进程不打开共享 storage.duckdb。
+     */
+    private static DatasourceRequest wrapLimitZero(DatasourceRequest request) {
+        String query = StringUtils.defaultString(request.getQuery()).trim();
+        if (StringUtils.isBlank(query)) {
+            return request;
+        }
+        String upper = query.toUpperCase();
+        if (!upper.contains(" LIMIT ")) {
+            // 仅取元数据：套一层 LIMIT 0，避免全表扫描
+            request.setQuery("SELECT * FROM (" + query + ") AS _ms_field_probe LIMIT 0");
+        }
+        return request;
+    }
+
+    private Map<String, Object> fetchDuckdbViaPlatform(DatasourceRequest datasourceRequest) throws DEException {
+        Long platformDsId = resolvePlatformDsId(datasourceRequest);
+        if (platformDsId == null) {
+            DEException.throwException("平台 DuckDB 数据源缺少 platformDsId");
+        }
+        String sql = rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery());
+        sql = normalizeSqlForDuckdb(sql);
+        if (StringUtils.isBlank(sql)) {
+            DEException.throwException("SQL ERROR: empty query");
+        }
+        try {
+            Map<String, Object> remote = platformHttp.executeOfflineQuery(platformDsId, sql);
+            if (remote != null && remote.get("error") != null) {
+                DEException.throwException("SQL ERROR: " + remote.get("error"));
+            }
+            List<Map<String, Object>> rows = extractOfflineRows(remote);
+            return toDePreviewResult(rows, extractOfflineColumns(remote));
+        } catch (DEException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            DEException.throwException("SQL ERROR: " + ex.getMessage());
+            return Map.of();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> extractOfflineRows(Map<String, Object> remote) {
+        if (remote == null || remote.get("data") == null) {
+            return List.of();
+        }
+        Object data = remote.get("data");
+        if (data instanceof List<?> list) {
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> map) {
+                    rows.add((Map<String, Object>) map);
+                }
+            }
+            return rows;
+        }
+        return List.of();
+    }
+
+    private static List<String> extractOfflineColumns(Map<String, Object> remote) {
+        if (remote == null || remote.get("columns") == null) {
+            return List.of();
+        }
+        Object columns = remote.get("columns");
+        if (columns instanceof List<?> list) {
+            List<String> names = new ArrayList<>();
+            for (Object item : list) {
+                if (item != null) {
+                    names.add(String.valueOf(item));
+                }
+            }
+            return names;
+        }
+        return List.of();
+    }
+
+    private static Map<String, Object> toDePreviewResult(List<Map<String, Object>> rows, List<String> columnsHint) {
+        List<TableField> fieldList = new ArrayList<>();
+        List<String[]> dataList = new LinkedList<>();
+        List<String> columns;
+        if (rows != null && !rows.isEmpty()) {
+            columns = new ArrayList<>(rows.get(0).keySet());
+        } else if (columnsHint != null && !columnsHint.isEmpty()) {
+            columns = columnsHint;
+        } else {
+            Map<String, Object> empty = new LinkedHashMap<>();
+            empty.put("fields", fieldList);
+            empty.put("data", dataList);
+            return empty;
+        }
+        for (String column : columns) {
+            TableField field = new TableField();
+            field.setOriginName(column);
+            field.setName(column);
+            Object sample = (rows != null && !rows.isEmpty()) ? rows.get(0).get(column) : null;
+            String type = sample == null ? "VARCHAR" : sample.getClass().getSimpleName();
+            field.setType(type);
+            field.setFieldType(type);
+            int deType = FieldUtils.transType2DeType(type);
+            field.setDeExtractType(deType);
+            field.setDeType(deType);
+            fieldList.add(field);
+        }
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                String[] values = new String[columns.size()];
+                for (int i = 0; i < columns.size(); i++) {
+                    Object value = row.get(columns.get(i));
+                    values[i] = value == null ? null : String.valueOf(value);
+                }
+                dataList.add(values);
+            }
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("fields", fieldList);
+        map.put("data", dataList);
+        return map;
+    }
+
+    /** Calcite/PG 方言偶发 FETCH NEXT；DuckDB 更稳妥用 LIMIT/OFFSET。 */
+    static String normalizeSqlForDuckdb(String sql) {
+        if (StringUtils.isBlank(sql)) {
+            return sql;
+        }
+        Matcher matcher = FETCH_NEXT_PATTERN.matcher(sql);
+        if (matcher.find()) {
+            return matcher.replaceFirst("LIMIT " + matcher.group(2) + " OFFSET " + matcher.group(1));
+        }
+        return sql;
+    }
+
+    private boolean isPlatformDuckdbRequest(DatasourceRequest request) {
+        if (request == null || request.getDsList() == null || request.getDsList().isEmpty()) {
+            return false;
+        }
+        DatasourceSchemaDTO ds = request.getDsList().entrySet().iterator().next().getValue();
+        return ds != null
+                && "duckdb".equalsIgnoreCase(ds.getType())
+                && platformBridge.extractPlatformDsId(ds.getConfiguration()) != null;
+    }
+
+    private void ensureDatasourceSchema(DatasourceRequest request) {
+        if (request == null || request.getDsList() == null || request.getDsList().isEmpty()) {
+            return;
+        }
+        platformBridge.resolveExecBridgeConfigs(request.getDsList());
+        DatasourceSchemaDTO value = request.getDsList().entrySet().iterator().next().getValue();
+        request.setDatasource(value);
+        // duckdb：不注册 JDBC，避免打开共享文件
+        if (value != null && "duckdb".equalsIgnoreCase(value.getType())) {
+            return;
+        }
+        ensureSchemasRegistered(request.getDsList());
     }
 
     /**
@@ -278,7 +453,6 @@ public class PlatformCalciteProvider extends CalciteProvider {
                 }
                 replacements.add(new String[]{display, physical});
             }
-            // 长名优先，避免短展示名误伤
             replacements.sort((a, b) -> Integer.compare(b[0].length(), a[0].length()));
             String result = sql;
             for (String[] pair : replacements) {
@@ -291,41 +465,34 @@ public class PlatformCalciteProvider extends CalciteProvider {
         }
     }
 
-    /** 对齐平台 _replace_display_name_to_table_name：保留原引号，仅替换标识符。 */
     static String replaceDisplayTableToken(String sql, String displayName, String physicalName) {
         if (StringUtils.isAnyBlank(sql, displayName, physicalName)) {
             return sql;
         }
-        String quoted = java.util.regex.Pattern.quote(displayName);
-        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+        String quoted = Pattern.quote(displayName);
+        Pattern pattern = Pattern.compile(
                 "(?<![\\w\\u4e00-\\u9fff])([\"'`]?)" + quoted + "\\1(?![\\w\\u4e00-\\u9fff])");
-        return pattern.matcher(sql).replaceAll("$1" + java.util.regex.Matcher.quoteReplacement(physicalName) + "$1");
+        return pattern.matcher(sql).replaceAll("$1" + Matcher.quoteReplacement(physicalName) + "$1");
     }
 
-    /**
-     * 单源预览走三参。平台源不能走基类 getConnection（Illegal jdbcUrl），
-     * 但仍须做方言转换：否则保留 MySQL 反引号发给达梦/金仓会 Syntax error。
-     */
     @Override
     public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap, boolean forSqlbot) throws DEException {
         platformBridge.resolveExecBridgeConfigs(dsMap);
         if (!containsPlatformDatasource(dsMap)) {
             return super.transSqlDialect(sql, dsMap, forSqlbot);
         }
-        ensureSchemasRegistered(dsMap);
+        // duckdb 不注册 JDBC，仅做方言转换
+        if (!isAllPlatformDuckdb(dsMap)) {
+            ensureSchemasRegistered(dsMap);
+        }
         return convertDialectWithoutJdbc(sql, dsMap);
     }
 
-    /** 必须重写：否则会落到 CalciteProvider 两参实现（连池），绕过上面的三参平台逻辑。 */
     @Override
     public String transSqlDialect(String sql, Map<Long, DatasourceSchemaDTO> dsMap) throws DEException {
         return transSqlDialect(sql, dsMap, false);
     }
 
-    /**
-     * 达梦/金仓按 compatMode 选方言（默认 dm=none→Oracle 方言近似、kingbase=oracle）；
-     * DuckDB 必须用双引号标识符（PG 方言）：反引号会报 syntax error at or near "."。
-     */
     @Override
     public SqlDialect getDialect(DatasourceSchemaDTO coreDatasource) {
         if (coreDatasource != null && "duckdb".equalsIgnoreCase(coreDatasource.getType())) {
@@ -348,7 +515,6 @@ public class PlatformCalciteProvider extends CalciteProvider {
                     new MssqlSqlDialect(
                             MssqlSqlDialect.DEFAULT_CONTEXT,
                             coreDatasource == null ? null : coreDatasource.getDsVersion());
-            // none / oracle：达梦无兼容与 Oracle 兼容均用 Oracle 方言做 Calcite 转换
             default ->
                     new OracleSqlDialect(
                             OracleSqlDialect.DEFAULT_CONTEXT,
@@ -356,9 +522,6 @@ public class PlatformCalciteProvider extends CalciteProvider {
         };
     }
 
-    /**
-     * 不建 JDBC 连接，仅按类型做 Calcite → 目标方言转换（达梦/金仓见 {@link #getDialect}）。
-     */
     private String convertDialectWithoutJdbc(String sql, Map<Long, DatasourceSchemaDTO> dsMap) {
         DatasourceSchemaDTO value = dsMap.entrySet().iterator().next().getValue();
         try {
@@ -383,11 +546,33 @@ public class PlatformCalciteProvider extends CalciteProvider {
         return false;
     }
 
+    private boolean isAllPlatformDuckdb(Map<Long, DatasourceSchemaDTO> dsMap) {
+        if (dsMap == null || dsMap.isEmpty()) {
+            return false;
+        }
+        for (DatasourceSchemaDTO ds : dsMap.values()) {
+            if (ds == null || !"duckdb".equalsIgnoreCase(ds.getType())
+                    || platformBridge.extractPlatformDsId(ds.getConfiguration()) == null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     @Override
     public Map<String, Object> fetchResultField(DatasourceRequest datasourceRequest) throws DEException {
-        // 跨源走父类直连 Calcite，不会进 jdbcFetchResultField；须先把 dsMap 内所有平台源 schema 注册上
         if (datasourceRequest != null && datasourceRequest.getDsList() != null && !datasourceRequest.getDsList().isEmpty()) {
             platformBridge.resolveExecBridgeConfigs(datasourceRequest.getDsList());
+            // 单源 duckdb：走 HTTP，勿进 Calcite 联邦
+            if (Boolean.FALSE.equals(datasourceRequest.getIsCross()) || datasourceRequest.getIsCross() == null) {
+                if (isPlatformDuckdbRequest(datasourceRequest)) {
+                    return fetchDuckdbViaPlatform(datasourceRequest);
+                }
+            }
+            if (containsPlatformDuckdb(datasourceRequest.getDsList())
+                    && Boolean.TRUE.equals(datasourceRequest.getIsCross())) {
+                DEException.throwException("表多多/主题库暂不支持与其它数据源跨源预览，请改用单源");
+            }
             ensureSchemasRegistered(datasourceRequest.getDsList());
             datasourceRequest.setQuery(
                     rewriteDuckdbDisplayNames(datasourceRequest.getDsList(), datasourceRequest.getQuery()));
@@ -395,21 +580,29 @@ public class PlatformCalciteProvider extends CalciteProvider {
         return super.fetchResultField(datasourceRequest);
     }
 
-    private void ensureDatasourceSchema(DatasourceRequest request) {
-        if (request == null || request.getDsList() == null || request.getDsList().isEmpty()) {
-            return;
+    private boolean containsPlatformDuckdb(Map<Long, DatasourceSchemaDTO> dsMap) {
+        if (dsMap == null) {
+            return false;
         }
-        platformBridge.resolveExecBridgeConfigs(request.getDsList());
-        ensureSchemasRegistered(request.getDsList());
-        DatasourceSchemaDTO value = request.getDsList().entrySet().iterator().next().getValue();
-        request.setDatasource(value);
+        for (DatasourceSchemaDTO ds : dsMap.values()) {
+            if (ds != null && "duckdb".equalsIgnoreCase(ds.getType())
+                    && platformBridge.extractPlatformDsId(ds.getConfiguration()) != null) {
+                return true;
+            }
+        }
+        return false;
     }
+
     private void ensureSchemasRegistered(Map<Long, DatasourceSchemaDTO> dsMap) {
         if (dsMap == null || dsMap.isEmpty()) {
             return;
         }
         for (DatasourceSchemaDTO ds : dsMap.values()) {
             if (!platformBridge.isPlatformMappedDatasource(ds.getName(), ds.getConfiguration())) {
+                continue;
+            }
+            // 方案 A：duckdb 不挂 JDBC，由平台 HTTP 执行
+            if ("duckdb".equalsIgnoreCase(ds.getType())) {
                 continue;
             }
             try {
@@ -491,6 +684,12 @@ public class PlatformCalciteProvider extends CalciteProvider {
                 dataSource.setValidationQuery("SELECT 1 FROM DUAL");
             } else if ("duckdb".equals(type)) {
                 catalog = StringUtils.defaultIfBlank(configuration.getSchema(), configuration.getDataBase());
+                // 与平台共用 storage.duckdb：查询侧只读，避免占写锁导致表多多读数据失败
+                dataSource.addConnectionProperty("duckdb.read_only", "true");
+                dataSource.setInitialSize(1);
+                dataSource.setMaxTotal(1);
+                dataSource.setMinIdle(0);
+                dataSource.setMaxIdle(0);
             } else {
                 catalog = configuration.getDataBase();
                 dataSource.setValidationQuery("select 1");
@@ -503,9 +702,11 @@ public class PlatformCalciteProvider extends CalciteProvider {
                 dataSource.setPassword(configuration.getPassword());
             }
             dataSource.setDefaultQueryTimeout(Math.max(1, configuration.getQueryTimeout()));
-            dataSource.setInitialSize(Math.max(1, Math.min(configuration.getInitialPoolSize(), 2)));
-            dataSource.setMaxTotal(Math.max(2, Math.min(configuration.getMaxPoolSize(), 8)));
-            dataSource.setMinIdle(1);
+            if (!"duckdb".equals(type)) {
+                dataSource.setInitialSize(Math.max(1, Math.min(configuration.getInitialPoolSize(), 2)));
+                dataSource.setMaxTotal(Math.max(2, Math.min(configuration.getMaxPoolSize(), 8)));
+                dataSource.setMinIdle(1);
+            }
             // 达梦/金仓等不在 fat-jar 内，从驱动目录（默认 /opt/ai-metric-studio/drivers）加载；
             // BasicDataSource 默认用 AppClassLoader，必须显式挂上 extendedJdbcClassLoader。
             if (extendedJdbcClassLoader != null) {

@@ -1,10 +1,7 @@
 package io.dataease.fork.publish;
 
 import io.dataease.fork.config.ForkProperties;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.PreparedStatement;
-import java.sql.Statement;
+import io.dataease.fork.platform.PlatformHttpClient;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,6 +9,10 @@ import java.util.Map;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
+/**
+ * 主题库物化编排：源数据仍由 Metric 分页预览拉取，DuckDB 写入一律经平台 Inner API，
+ * 避免与平台争用共享 storage.duckdb 写锁。
+ */
 @Component
 public class DuckDbMaterializer {
 
@@ -21,9 +22,11 @@ public class DuckDbMaterializer {
     }
 
     private final ForkProperties properties;
+    private final PlatformHttpClient platformHttp;
 
-    public DuckDbMaterializer(ForkProperties properties) {
+    public DuckDbMaterializer(ForkProperties properties, PlatformHttpClient platformHttp) {
         this.properties = properties;
+        this.platformHttp = platformHttp;
     }
 
     public long materializePaged(
@@ -40,22 +43,22 @@ public class DuckDbMaterializer {
         }
 
         String stagingTable = tableName + "_ms_staging";
-        String jdbcUrl = jdbcUrl();
         long totalRows = 0;
         int offset = 0;
         List<String> columnNames = new ArrayList<>();
         List<String> columnTypes = new ArrayList<>();
+        boolean begun = false;
 
-        try (Connection conn = DriverManager.getConnection(jdbcUrl)) {
-            conn.setAutoCommit(false);
+        try {
             Map<String, Object> page = pageSupplier.fetch(offset, pageSize);
             extractColumns(resolveDataBlock(page), page, columnNames, columnTypes);
             if (columnNames.isEmpty()) {
                 throw new IllegalStateException("物化失败：预览结果无字段");
             }
 
-            prepareStagingTable(conn, schema, stagingTable, columnNames, columnTypes);
-            totalRows += insertRows(conn, schema, stagingTable, columnNames, extractRows(page));
+            platformHttp.materializeBegin(schema, tableName, toColumnPayload(columnNames, columnTypes));
+            begun = true;
+            totalRows += appendViaPlatform(schema, stagingTable, columnNames, extractRows(page));
             offset += pageSize;
 
             while (totalRows < maxRows) {
@@ -68,12 +71,21 @@ public class DuckDbMaterializer {
                 if (rows.isEmpty()) {
                     break;
                 }
-                totalRows += insertRows(conn, schema, stagingTable, columnNames, rows);
+                totalRows += appendViaPlatform(schema, stagingTable, columnNames, rows);
                 offset += pageSize;
             }
 
-            promoteStagingTable(conn, schema, tableName, stagingTable);
-            conn.commit();
+            platformHttp.materializePromote(schema, tableName, stagingTable);
+            begun = false;
+        } catch (Exception ex) {
+            if (begun) {
+                try {
+                    platformHttp.materializeAbort(schema, stagingTable);
+                } catch (Exception abortEx) {
+                    ex.addSuppressed(abortEx);
+                }
+            }
+            throw ex;
         }
         return totalRows;
     }
@@ -99,154 +111,80 @@ public class DuckDbMaterializer {
         }
 
         List<String> sanitizedPks = pkColumns.stream().map(this::sanitizeIdentifier).distinct().toList();
-        String jdbcUrl = jdbcUrl();
         long totalRows = 0;
         int offset = 0;
         List<String> columnNames = new ArrayList<>();
         List<String> columnTypes = new ArrayList<>();
 
-        try (Connection conn = DriverManager.getConnection(jdbcUrl)) {
-            conn.setAutoCommit(false);
-            Map<String, Object> page = pageSupplier.fetch(offset, pageSize);
-            extractColumns(resolveDataBlock(page), page, columnNames, columnTypes);
-            if (columnNames.isEmpty()) {
-                throw new IllegalStateException("物化失败：预览结果无字段");
+        Map<String, Object> page = pageSupplier.fetch(offset, pageSize);
+        extractColumns(resolveDataBlock(page), page, columnNames, columnTypes);
+        if (columnNames.isEmpty()) {
+            throw new IllegalStateException("物化失败：预览结果无字段");
+        }
+        for (String pk : sanitizedPks) {
+            if (!columnNames.contains(pk)) {
+                throw new IllegalStateException("UPSERT 主键列不在物化结果中: " + pk);
             }
-            for (String pk : sanitizedPks) {
-                if (!columnNames.contains(pk)) {
-                    throw new IllegalStateException("UPSERT 主键列不在物化结果中: " + pk);
-                }
-            }
+        }
 
-            ensureUpsertTargetTable(conn, schema, tableName, columnNames, columnTypes, sanitizedPks);
-            totalRows += upsertRows(conn, schema, tableName, columnNames, sanitizedPks, extractRows(page));
+        List<Map<String, Object>> columnPayload = toColumnPayload(columnNames, columnTypes);
+        totalRows += upsertViaPlatform(schema, tableName, columnPayload, sanitizedPks, extractRows(page));
+        offset += pageSize;
+
+        while (totalRows < maxRows) {
+            List<Map<String, Object>> rows = extractRows(page);
+            if (rows.size() < pageSize) {
+                break;
+            }
+            page = pageSupplier.fetch(offset, pageSize);
+            rows = extractRows(page);
+            if (rows.isEmpty()) {
+                break;
+            }
+            totalRows += upsertViaPlatform(schema, tableName, columnPayload, sanitizedPks, rows);
             offset += pageSize;
-
-            while (totalRows < maxRows) {
-                List<Map<String, Object>> rows = extractRows(page);
-                if (rows.size() < pageSize) {
-                    break;
-                }
-                page = pageSupplier.fetch(offset, pageSize);
-                rows = extractRows(page);
-                if (rows.isEmpty()) {
-                    break;
-                }
-                totalRows += upsertRows(conn, schema, tableName, columnNames, sanitizedPks, rows);
-                offset += pageSize;
-            }
-
-            conn.commit();
         }
         return totalRows;
     }
 
-    private void ensureUpsertTargetTable(
-            Connection conn,
-            String schema,
-            String tableName,
-            List<String> columnNames,
-            List<String> columnTypes,
-            List<String> pkColumns) throws Exception {
-        try (Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE SCHEMA IF NOT EXISTS \"" + schema + "\"");
-            boolean exists = false;
-            try (var rs = stmt.executeQuery(
-                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '"
-                            + schema.replace("'", "''")
-                            + "' AND table_name = '"
-                            + tableName.replace("'", "''")
-                            + "'")) {
-                if (rs.next()) {
-                    exists = rs.getInt(1) > 0;
-                }
-            }
-            if (exists) {
-                return;
-            }
-            StringBuilder ddl = new StringBuilder("CREATE TABLE \"")
-                    .append(schema)
-                    .append("\".\"")
-                    .append(tableName)
-                    .append("\" (");
-            for (int i = 0; i < columnNames.size(); i++) {
-                if (i > 0) {
-                    ddl.append(", ");
-                }
-                ddl.append("\"").append(columnNames.get(i)).append("\" ").append(columnTypes.get(i));
-            }
-            ddl.append(", PRIMARY KEY (");
-            for (int i = 0; i < pkColumns.size(); i++) {
-                if (i > 0) {
-                    ddl.append(", ");
-                }
-                ddl.append("\"").append(pkColumns.get(i)).append("\"");
-            }
-            ddl.append("))");
-            stmt.execute(ddl.toString());
-        }
-    }
-
-    private long upsertRows(
-            Connection conn,
-            String schema,
-            String tableName,
-            List<String> columnNames,
-            List<String> pkColumns,
-            List<Map<String, Object>> rowMaps) throws Exception {
-        if (rowMaps.isEmpty()) {
+    private long appendViaPlatform(
+            String schema, String stagingTable, List<String> columnNames, List<Map<String, Object>> rows) {
+        if (rows.isEmpty()) {
             return 0L;
         }
-        String cols = columnNames.stream().map(c -> "\"" + c + "\"").reduce((a, b) -> a + ", " + b).orElse("");
-        String placeholders = String.join(", ", columnNames.stream().map(c -> "?").toList());
-        String conflict = pkColumns.stream().map(c -> "\"" + c + "\"").reduce((a, b) -> a + ", " + b).orElse("");
-        List<String> nonPk = columnNames.stream().filter(c -> !pkColumns.contains(c)).toList();
-        StringBuilder sql = new StringBuilder("INSERT INTO \"")
-                .append(schema)
-                .append("\".\"")
-                .append(tableName)
-                .append("\" (")
-                .append(cols)
-                .append(") VALUES (")
-                .append(placeholders)
-                .append(") ON CONFLICT (")
-                .append(conflict)
-                .append(") DO ");
-        if (nonPk.isEmpty()) {
-            sql.append("NOTHING");
-        } else {
-            sql.append("UPDATE SET ");
-            for (int i = 0; i < nonPk.size(); i++) {
-                if (i > 0) {
-                    sql.append(", ");
-                }
-                String c = nonPk.get(i);
-                sql.append("\"").append(c).append("\" = excluded.\"").append(c).append("\"");
-            }
+        Map<String, Object> resp = platformHttp.materializeAppend(schema, stagingTable, columnNames, rows);
+        Object appended = resp.get("appended");
+        if (appended instanceof Number number) {
+            return number.longValue();
         }
+        return rows.size();
+    }
 
-        int batchSize = Math.max(1, properties.getMaterializeInsertBatchSize());
-        long written = 0;
-        try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-            int pending = 0;
-            for (Map<String, Object> row : rowMaps) {
-                for (int i = 0; i < columnNames.size(); i++) {
-                    ps.setObject(i + 1, row.get(columnNames.get(i)));
-                }
-                ps.addBatch();
-                pending++;
-                if (pending >= batchSize) {
-                    ps.executeBatch();
-                    written += pending;
-                    pending = 0;
-                }
-            }
-            if (pending > 0) {
-                ps.executeBatch();
-                written += pending;
-            }
+    private long upsertViaPlatform(
+            String schema,
+            String tableName,
+            List<Map<String, Object>> columns,
+            List<String> pkColumns,
+            List<Map<String, Object>> rows) {
+        // 空页也要打到平台：首次用于 ensure 目标表（PRIMARY KEY）
+        Map<String, Object> resp =
+                platformHttp.materializeUpsert(schema, tableName, columns, pkColumns, rows);
+        Object upserted = resp.get("upserted");
+        if (upserted instanceof Number number) {
+            return number.longValue();
         }
-        return written;
+        return rows.size();
+    }
+
+    private static List<Map<String, Object>> toColumnPayload(List<String> names, List<String> types) {
+        List<Map<String, Object>> out = new ArrayList<>(names.size());
+        for (int i = 0; i < names.size(); i++) {
+            Map<String, Object> col = new LinkedHashMap<>();
+            col.put("name", names.get(i));
+            col.put("data_type", types.get(i));
+            out.add(col);
+        }
+        return out;
     }
 
     @SuppressWarnings("unchecked")
@@ -270,80 +208,6 @@ public class DuckDbMaterializer {
             }
         }
         return rowMaps;
-    }
-
-    private void prepareStagingTable(
-            Connection conn, String schema, String stagingTable, List<String> columnNames, List<String> columnTypes)
-            throws Exception {
-        try (Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE SCHEMA IF NOT EXISTS \"" + schema + "\"");
-            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + stagingTable + "\"");
-            StringBuilder ddl = new StringBuilder("CREATE TABLE \"")
-                    .append(schema)
-                    .append("\".\"")
-                    .append(stagingTable)
-                    .append("\" (");
-            for (int i = 0; i < columnNames.size(); i++) {
-                if (i > 0) {
-                    ddl.append(", ");
-                }
-                ddl.append("\"").append(columnNames.get(i)).append("\" ").append(columnTypes.get(i));
-            }
-            ddl.append(')');
-            stmt.execute(ddl.toString());
-        }
-    }
-
-    private long insertRows(
-            Connection conn,
-            String schema,
-            String tableName,
-            List<String> columnNames,
-            List<Map<String, Object>> rowMaps) throws Exception {
-        if (rowMaps.isEmpty()) {
-            return 0L;
-        }
-
-        StringBuilder insert = new StringBuilder("INSERT INTO \"")
-                .append(schema)
-                .append("\".\"")
-                .append(tableName)
-                .append("\" (");
-        insert.append(columnNames.stream().map(c -> "\"" + c + "\"").reduce((a, b) -> a + ", " + b).orElse(""));
-        insert.append(") VALUES (");
-        insert.append(String.join(", ", columnNames.stream().map(c -> "?").toList()));
-        insert.append(')');
-
-        int batchSize = Math.max(1, properties.getMaterializeInsertBatchSize());
-        long inserted = 0;
-        try (PreparedStatement ps = conn.prepareStatement(insert.toString())) {
-            int pending = 0;
-            for (Map<String, Object> row : rowMaps) {
-                for (int i = 0; i < columnNames.size(); i++) {
-                    ps.setObject(i + 1, row.get(columnNames.get(i)));
-                }
-                ps.addBatch();
-                pending++;
-                if (pending >= batchSize) {
-                    ps.executeBatch();
-                    inserted += pending;
-                    pending = 0;
-                }
-            }
-            if (pending > 0) {
-                ps.executeBatch();
-                inserted += pending;
-            }
-        }
-        return inserted;
-    }
-
-    private void promoteStagingTable(Connection conn, String schema, String tableName, String stagingTable)
-            throws Exception {
-        try (Statement stmt = conn.createStatement()) {
-            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + tableName + "\"");
-            stmt.execute("ALTER TABLE \"" + schema + "\".\"" + stagingTable + "\" RENAME TO \"" + tableName + "\"");
-        }
     }
 
     @SuppressWarnings("unchecked")
@@ -378,16 +242,8 @@ public class DuckDbMaterializer {
         }
     }
 
-    public void dropTable(String schema, String tableName) throws Exception {
-        try (Connection conn = DriverManager.getConnection(jdbcUrl());
-                Statement stmt = conn.createStatement()) {
-            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + tableName + "\"");
-            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + tableName + "_ms_staging\"");
-        }
-    }
-
-    private String jdbcUrl() {
-        return "jdbc:duckdb:" + properties.getDuckdbPath();
+    public void dropTable(String schema, String tableName) {
+        platformHttp.materializeDropTable(schema, tableName);
     }
 
     private String sanitizeIdentifier(String name) {
@@ -428,32 +284,14 @@ public class DuckDbMaterializer {
     /**
      * 仅建空表（绑定主题库）：不写入行，供保存策略快速登记；真正拉数交给立即同步 / cron。
      */
-    public void ensureEmptyTable(String schema, String tableName, Map<String, Object> preview) throws Exception {
+    public void ensureEmptyTable(String schema, String tableName, Map<String, Object> preview) {
         List<String> columnNames = new ArrayList<>();
         List<String> columnTypes = new ArrayList<>();
         extractColumns(resolveDataBlock(preview), preview, columnNames, columnTypes);
         if (columnNames.isEmpty()) {
             throw new IllegalStateException("绑定失败：预览结果无字段");
         }
-        String jdbcUrl = jdbcUrl();
-        try (Connection conn = DriverManager.getConnection(jdbcUrl);
-                Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE SCHEMA IF NOT EXISTS \"" + schema + "\"");
-            stmt.execute("DROP TABLE IF EXISTS \"" + schema + "\".\"" + tableName + "\"");
-            StringBuilder ddl = new StringBuilder("CREATE TABLE \"")
-                    .append(schema)
-                    .append("\".\"")
-                    .append(tableName)
-                    .append("\" (");
-            for (int i = 0; i < columnNames.size(); i++) {
-                if (i > 0) {
-                    ddl.append(", ");
-                }
-                ddl.append("\"").append(columnNames.get(i)).append("\" ").append(columnTypes.get(i));
-            }
-            ddl.append(')');
-            stmt.execute(ddl.toString());
-        }
+        platformHttp.materializeEnsureTable(schema, tableName, toColumnPayload(columnNames, columnTypes));
     }
 
     public List<Map<String, Object>> toFieldPayload(Map<String, Object> previewData) {

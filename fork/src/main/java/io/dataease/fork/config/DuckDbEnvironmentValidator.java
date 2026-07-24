@@ -44,6 +44,6 @@ public class DuckDbEnvironmentValidator implements ApplicationRunner {
                 + forkProperties.getMaterializeMaxRows()
                 + ", insertBatchSize="
                 + forkProperties.getMaterializeInsertBatchSize()
-                + ". Ensure platform DUCKDB_PATH points to the same file.");
+                + ". DuckDB writes go via platform Inner API; MS_DUCKDB_PATH is for path rewrite only.");
     }
 }

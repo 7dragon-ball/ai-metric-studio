@@ -31,20 +31,31 @@ public class PlatformHttpClient {
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     /** register / sync-done 会触发平台侧 schema 工作，10s 易超时被 HtmlResourceFilter 打成 400 */
     private static final int READ_TIMEOUT_MS = 60_000;
+    /** 物化 append/upsert 可能携带较大 JSON 页，单独放宽 */
+    private static final int MATERIALIZE_READ_TIMEOUT_MS = 300_000;
 
     private final ForkProperties properties;
     private final RestTemplate restTemplate;
+    private final RestTemplate materializeRestTemplate;
     private final Gson gson = new Gson();
 
     public PlatformHttpClient(ForkProperties properties) {
         this.properties = properties;
         this.restTemplate = newRestTemplate();
+        this.materializeRestTemplate = newMaterializeRestTemplate();
     }
 
     public static RestTemplate newRestTemplate() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(CONNECT_TIMEOUT_MS);
         factory.setReadTimeout(READ_TIMEOUT_MS);
+        return new RestTemplate(factory);
+    }
+
+    public static RestTemplate newMaterializeRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        factory.setReadTimeout(MATERIALIZE_READ_TIMEOUT_MS);
         return new RestTemplate(factory);
     }
 
@@ -73,13 +84,25 @@ public class PlatformHttpClient {
         return unwrap(exchange(buildUri(path, Collections.emptyMap()), HttpMethod.POST, payload));
     }
 
+    public Map<String, Object> postMaterializeMap(String path, Object payload) {
+        return unwrap(exchangeMaterialize(buildUri(path, Collections.emptyMap()), HttpMethod.POST, payload));
+    }
+
     private String exchange(URI uri, HttpMethod method, Object payload) {
+        return doExchange(restTemplate, uri, method, payload);
+    }
+
+    private String exchangeMaterialize(URI uri, HttpMethod method, Object payload) {
+        return doExchange(materializeRestTemplate, uri, method, payload);
+    }
+
+    private String doExchange(RestTemplate client, URI uri, HttpMethod method, Object payload) {
         try {
             HttpEntity<?> entity = payload == null
                     ? new HttpEntity<>(jsonHeaders())
                     : new HttpEntity<>(gson.toJson(payload), jsonHeaders());
             // 必须传 URI：若传已 encode 的 String，RestTemplate 可能对中文 query 二次编码
-            ResponseEntity<String> response = restTemplate.exchange(uri, method, entity, String.class);
+            ResponseEntity<String> response = client.exchange(uri, method, entity, String.class);
             return response.getBody();
         } catch (org.springframework.web.client.RestClientResponseException ex) {
             String remoteMsg = extractPlatformMessage(ex.getResponseBodyAsString());
@@ -215,6 +238,16 @@ public class PlatformHttpClient {
         return getList("/inner/db_config/" + datasourceId + "/ds/columns", query);
     }
 
+    /**
+     * 表多多/主题库 SQL 由平台执行（平台独占 DuckDB，Metric 不 JDBC 打开共享文件）。
+     * 返回形如 { data: [ {col: val}, ... ], rows_affected: n }。
+     */
+    public Map<String, Object> executeOfflineQuery(Long datasourceId, String sql) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("sql", sql);
+        return postMap("/inner/db_config/" + datasourceId + "/ds/query", body);
+    }
+
     public void checkDatasourceHealth(Long datasourceId) {
         getMap("/inner/db_config/" + datasourceId + "/ds/health", new HashMap<>());
     }
@@ -260,5 +293,72 @@ public class PlatformHttpClient {
 
     public List<Map<String, Object>> listTopicSets() {
         return getList("/inner/metric-studio/topic-set/list", new HashMap<>());
+    }
+
+    // --- DuckDB 物化（平台独占写锁） ---
+
+    public Map<String, Object> materializeBegin(
+            String duckdbSchema, String tableName, List<Map<String, Object>> columns) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("duckdb_schema", duckdbSchema);
+        body.put("table_name", tableName);
+        body.put("columns", columns);
+        return postMaterializeMap("/inner/metric-studio/topic-set/materialize/begin", body);
+    }
+
+    public Map<String, Object> materializeAppend(
+            String duckdbSchema, String stagingTable, List<String> columns, List<Map<String, Object>> rows) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("duckdb_schema", duckdbSchema);
+        body.put("staging_table", stagingTable);
+        body.put("columns", columns);
+        body.put("rows", rows);
+        return postMaterializeMap("/inner/metric-studio/topic-set/materialize/append", body);
+    }
+
+    public Map<String, Object> materializePromote(String duckdbSchema, String tableName, String stagingTable) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("duckdb_schema", duckdbSchema);
+        body.put("table_name", tableName);
+        body.put("staging_table", stagingTable);
+        return postMaterializeMap("/inner/metric-studio/topic-set/materialize/promote", body);
+    }
+
+    public Map<String, Object> materializeAbort(String duckdbSchema, String stagingTable) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("duckdb_schema", duckdbSchema);
+        body.put("staging_table", stagingTable);
+        return postMaterializeMap("/inner/metric-studio/topic-set/materialize/abort", body);
+    }
+
+    public Map<String, Object> materializeUpsert(
+            String duckdbSchema,
+            String tableName,
+            List<Map<String, Object>> columns,
+            List<String> pkColumns,
+            List<Map<String, Object>> rows) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("duckdb_schema", duckdbSchema);
+        body.put("table_name", tableName);
+        body.put("columns", columns);
+        body.put("pk_columns", pkColumns);
+        body.put("rows", rows);
+        return postMaterializeMap("/inner/metric-studio/topic-set/materialize/upsert", body);
+    }
+
+    public Map<String, Object> materializeEnsureTable(
+            String duckdbSchema, String tableName, List<Map<String, Object>> columns) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("duckdb_schema", duckdbSchema);
+        body.put("table_name", tableName);
+        body.put("columns", columns);
+        return postMaterializeMap("/inner/metric-studio/topic-set/materialize/ensure-table", body);
+    }
+
+    public Map<String, Object> materializeDropTable(String duckdbSchema, String tableName) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("duckdb_schema", duckdbSchema);
+        body.put("table_name", tableName);
+        return postMaterializeMap("/inner/metric-studio/topic-set/materialize/drop-table", body);
     }
 }
