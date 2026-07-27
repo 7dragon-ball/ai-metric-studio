@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
@@ -227,9 +228,12 @@ public class PlatformCalciteProvider extends CalciteProvider {
             field.setOriginName(columnName);
             field.setName(description);
             String columnType = String.valueOf(column.getOrDefault("type", "VARCHAR"));
+            if (StringUtils.isBlank(columnType) || "null".equalsIgnoreCase(columnType)) {
+                columnType = "VARCHAR";
+            }
             field.setType(columnType);
             field.setFieldType(columnType);
-            int deType = FieldUtils.transType2DeType(columnType);
+            int deType = FieldUtils.transType2DeType(columnType.toUpperCase(Locale.ROOT));
             field.setDeExtractType(deType);
             field.setDeType(deType);
             Object primaryKey = column.get("primaryKey");

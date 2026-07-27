@@ -372,30 +372,74 @@ public class DuckDbMaterializer {
         return candidate;
     }
 
+    /**
+     * DuckDB DDL 类型。对齐 DataEase deType：0文本 1时间 2整型 3浮点 4布尔。
+     * 也兼容平台下发的原始类型名（如 DECIMAL(15, 2)）。
+     */
     private String mapType(String type) {
-        if (StringUtils.isBlank(type)) {
+        if (StringUtils.isBlank(type) || "null".equalsIgnoreCase(type)) {
             return "VARCHAR";
         }
-        return switch (type.toLowerCase()) {
-            case "2", "3", "int", "integer", "long" -> "BIGINT";
-            case "4", "float", "double", "decimal", "numeric" -> "DOUBLE";
-            case "1", "date", "datetime", "timestamp" -> "TIMESTAMP";
-            default -> "VARCHAR";
+        String t = type.toLowerCase(Locale.ROOT);
+        return switch (t) {
+            case "2", "int", "integer", "long", "bigint" -> "BIGINT";
+            case "3", "float", "double", "decimal", "numeric" -> "DOUBLE";
+            case "4", "bool", "boolean", "bit" -> "BOOLEAN";
+            case "1", "date", "datetime", "timestamp", "time" -> "TIMESTAMP";
+            case "0", "char", "varchar", "text", "string" -> "VARCHAR";
+            default -> {
+                if (t.contains("decimal") || t.contains("numeric") || t.contains("double")
+                        || t.contains("float") || t.contains("money") || t.contains("real")) {
+                    yield "DOUBLE";
+                }
+                if (t.contains("int") || t.contains("bigint") || t.contains("serial")) {
+                    yield "BIGINT";
+                }
+                if (t.contains("timestamp") || t.contains("datetime") || t.contains("date")
+                        || t.contains("time")) {
+                    yield "TIMESTAMP";
+                }
+                if (t.contains("bool") || t.contains("bit")) {
+                    yield "BOOLEAN";
+                }
+                yield "VARCHAR";
+            }
         };
     }
 
-    /** 平台「编辑表结构」展示用类型（与表多多 Select 选项对齐） */
+    /** 平台「编辑表结构」展示用类型（与表多多 Select / DataEase deType 对齐） */
     private String mapDisplayType(String type) {
         if (StringUtils.isBlank(type) || "null".equalsIgnoreCase(type)) {
             return "文本";
         }
-        return switch (type.toLowerCase()) {
-            case "2", "3", "int", "integer", "long", "bigint" -> "整数";
-            case "4", "float", "double", "decimal", "numeric" -> "小数";
-            case "1", "date", "datetime", "timestamp", "time", "时间" -> "时间";
-            case "5", "bool", "boolean", "布尔值" -> "布尔值";
-            case "文本", "整数", "小数" -> type;
-            default -> "文本";
+        if ("文本".equals(type) || "整数".equals(type) || "小数".equals(type)
+                || "时间".equals(type) || "布尔值".equals(type)) {
+            return type;
+        }
+        String t = type.toLowerCase(Locale.ROOT);
+        return switch (t) {
+            case "2", "int", "integer", "long", "bigint" -> "整数";
+            case "3", "float", "double", "decimal", "numeric" -> "小数";
+            case "1", "date", "datetime", "timestamp", "time" -> "时间";
+            case "4", "5", "bool", "boolean", "bit" -> "布尔值";
+            case "0", "char", "varchar", "text", "string" -> "文本";
+            default -> {
+                if (t.contains("decimal") || t.contains("numeric") || t.contains("double")
+                        || t.contains("float") || t.contains("money") || t.contains("real")) {
+                    yield "小数";
+                }
+                if (t.contains("int") || t.contains("bigint") || t.contains("serial")) {
+                    yield "整数";
+                }
+                if (t.contains("timestamp") || t.contains("datetime") || t.contains("date")
+                        || t.contains("time")) {
+                    yield "时间";
+                }
+                if (t.contains("bool") || t.contains("bit")) {
+                    yield "布尔值";
+                }
+                yield "文本";
+            }
         };
     }
 
