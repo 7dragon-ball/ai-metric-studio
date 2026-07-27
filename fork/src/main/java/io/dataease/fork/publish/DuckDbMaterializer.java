@@ -1,17 +1,23 @@
 package io.dataease.fork.publish;
 
-import io.dataease.fork.config.ForkProperties;
 import io.dataease.fork.platform.PlatformHttpClient;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 /**
  * 主题库物化编排：源数据仍由 Metric 分页预览拉取，DuckDB 写入一律经平台 Inner API，
  * 避免与平台争用共享 storage.duckdb 写锁。
+ *
+ * <p>物理列名与数据集展示名对齐（表多多风格）：优先 field.name，空则 originName；
+ * 预览行 key 仍为 dataeaseName，写入前映射到物理列名。
  */
 @Component
 public class DuckDbMaterializer {
@@ -21,11 +27,26 @@ public class DuckDbMaterializer {
         Map<String, Object> fetch(int start, int count) throws Exception;
     }
 
-    private final ForkProperties properties;
+    /** 与表多多 SQLIdentifierNormalizer 对齐的非法字符（保留中文与常见标点） */
+    private static final Pattern INVALID_IDENT_CHARS = Pattern.compile(
+            "[^a-zA-Z0-9_\\u4e00-\\u9fa5、，：；！？。:;\\-+()（）【】《》“”‘’!@#$%^&*\\[\\]=~/]");
+
+    private static final Set<String> RESERVED_KEYWORDS = Set.of(
+            "select", "from", "where", "insert", "update", "delete", "create", "drop",
+            "alter", "table", "index", "view", "database", "schema", "column", "as",
+            "on", "join", "left", "right", "inner", "outer", "and", "or", "not",
+            "in", "is", "null", "true", "false", "like", "between", "case", "when",
+            "then", "else", "end", "group", "by", "order", "having", "limit", "offset",
+            "union", "all", "distinct", "asc", "desc", "primary", "key", "foreign",
+            "references", "constraint", "default", "unique", "check", "cascade",
+            "restrict", "set", "values", "into", "returning", "with", "recursive",
+            "exists", "any", "some", "cross", "natural", "full", "using");
+
+    private static final int MAX_IDENT_LEN = 63;
+
     private final PlatformHttpClient platformHttp;
 
-    public DuckDbMaterializer(ForkProperties properties, PlatformHttpClient platformHttp) {
-        this.properties = properties;
+    public DuckDbMaterializer(PlatformHttpClient platformHttp) {
         this.platformHttp = platformHttp;
     }
 
@@ -45,20 +66,19 @@ public class DuckDbMaterializer {
         String stagingTable = tableName + "_ms_staging";
         long totalRows = 0;
         int offset = 0;
-        List<String> columnNames = new ArrayList<>();
-        List<String> columnTypes = new ArrayList<>();
+        List<MaterializeColumn> columns = new ArrayList<>();
         boolean begun = false;
 
         try {
             Map<String, Object> page = pageSupplier.fetch(offset, pageSize);
-            extractColumns(resolveDataBlock(page), page, columnNames, columnTypes);
-            if (columnNames.isEmpty()) {
+            columns = extractColumns(resolveDataBlock(page), page);
+            if (columns.isEmpty()) {
                 throw new IllegalStateException("物化失败：预览结果无字段");
             }
 
-            platformHttp.materializeBegin(schema, tableName, toColumnPayload(columnNames, columnTypes));
+            platformHttp.materializeBegin(schema, tableName, toColumnPayload(columns));
             begun = true;
-            totalRows += appendViaPlatform(schema, stagingTable, columnNames, extractRows(page));
+            totalRows += appendViaPlatform(schema, stagingTable, columns, extractRows(page));
             offset += pageSize;
 
             while (totalRows < maxRows) {
@@ -71,7 +91,7 @@ public class DuckDbMaterializer {
                 if (rows.isEmpty()) {
                     break;
                 }
-                totalRows += appendViaPlatform(schema, stagingTable, columnNames, rows);
+                totalRows += appendViaPlatform(schema, stagingTable, columns, rows);
                 offset += pageSize;
             }
 
@@ -110,25 +130,23 @@ public class DuckDbMaterializer {
             throw new IllegalArgumentException("UPSERT 主键不能为空");
         }
 
-        List<String> sanitizedPks = pkColumns.stream().map(this::sanitizeIdentifier).distinct().toList();
         long totalRows = 0;
         int offset = 0;
-        List<String> columnNames = new ArrayList<>();
-        List<String> columnTypes = new ArrayList<>();
 
         Map<String, Object> page = pageSupplier.fetch(offset, pageSize);
-        extractColumns(resolveDataBlock(page), page, columnNames, columnTypes);
-        if (columnNames.isEmpty()) {
+        List<MaterializeColumn> columns = extractColumns(resolveDataBlock(page), page);
+        if (columns.isEmpty()) {
             throw new IllegalStateException("物化失败：预览结果无字段");
         }
-        for (String pk : sanitizedPks) {
-            if (!columnNames.contains(pk)) {
+        List<String> resolvedPks = resolvePkColumns(pkColumns, columns);
+        for (String pk : resolvedPks) {
+            if (columns.stream().noneMatch(c -> c.physicalName.equals(pk))) {
                 throw new IllegalStateException("UPSERT 主键列不在物化结果中: " + pk);
             }
         }
 
-        List<Map<String, Object>> columnPayload = toColumnPayload(columnNames, columnTypes);
-        totalRows += upsertViaPlatform(schema, tableName, columnPayload, sanitizedPks, extractRows(page));
+        List<Map<String, Object>> columnPayload = toColumnPayload(columns);
+        totalRows += upsertViaPlatform(schema, tableName, columnPayload, resolvedPks, remapRows(columns, extractRows(page)));
         offset += pageSize;
 
         while (totalRows < maxRows) {
@@ -141,18 +159,20 @@ public class DuckDbMaterializer {
             if (rows.isEmpty()) {
                 break;
             }
-            totalRows += upsertViaPlatform(schema, tableName, columnPayload, sanitizedPks, rows);
+            totalRows += upsertViaPlatform(schema, tableName, columnPayload, resolvedPks, remapRows(columns, rows));
             offset += pageSize;
         }
         return totalRows;
     }
 
     private long appendViaPlatform(
-            String schema, String stagingTable, List<String> columnNames, List<Map<String, Object>> rows) {
+            String schema, String stagingTable, List<MaterializeColumn> columns, List<Map<String, Object>> rows) {
         if (rows.isEmpty()) {
             return 0L;
         }
-        Map<String, Object> resp = platformHttp.materializeAppend(schema, stagingTable, columnNames, rows);
+        List<String> columnNames = columns.stream().map(c -> c.physicalName).toList();
+        Map<String, Object> resp =
+                platformHttp.materializeAppend(schema, stagingTable, columnNames, remapRows(columns, rows));
         Object appended = resp.get("appended");
         if (appended instanceof Number number) {
             return number.longValue();
@@ -176,13 +196,13 @@ public class DuckDbMaterializer {
         return rows.size();
     }
 
-    private static List<Map<String, Object>> toColumnPayload(List<String> names, List<String> types) {
-        List<Map<String, Object>> out = new ArrayList<>(names.size());
-        for (int i = 0; i < names.size(); i++) {
-            Map<String, Object> col = new LinkedHashMap<>();
-            col.put("name", names.get(i));
-            col.put("data_type", types.get(i));
-            out.add(col);
+    private static List<Map<String, Object>> toColumnPayload(List<MaterializeColumn> columns) {
+        List<Map<String, Object>> out = new ArrayList<>(columns.size());
+        for (MaterializeColumn col : columns) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", col.physicalName);
+            row.put("data_type", col.dataType);
+            out.add(row);
         }
         return out;
     }
@@ -210,111 +230,48 @@ public class DuckDbMaterializer {
         return rowMaps;
     }
 
+    private List<Map<String, Object>> remapRows(List<MaterializeColumn> columns, List<Map<String, Object>> rows) {
+        List<Map<String, Object>> remapped = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> next = new LinkedHashMap<>();
+            for (MaterializeColumn col : columns) {
+                Object value = row.get(col.sourceKey);
+                if (value == null && !col.sourceKey.equals(col.physicalName)) {
+                    value = row.get(col.physicalName);
+                }
+                if (value == null && StringUtils.isNotBlank(col.originName)) {
+                    value = row.get(col.originName);
+                }
+                next.put(col.physicalName, value);
+            }
+            remapped.add(next);
+        }
+        return remapped;
+    }
+
     @SuppressWarnings("unchecked")
-    private void extractColumns(
-            Map<String, Object> dataBlock,
-            Map<String, Object> previewResult,
-            List<String> columnNames,
-            List<String> columnTypes) {
+    private List<MaterializeColumn> extractColumns(Map<String, Object> dataBlock, Map<String, Object> previewResult) {
         Object fieldsObj = dataBlock.get("fields");
         if (fieldsObj == null) {
             fieldsObj = previewResult.get("allFields");
         }
         if (!(fieldsObj instanceof List<?> fields)) {
-            return;
+            return List.of();
         }
+        List<MaterializeColumn> columns = new ArrayList<>();
+        Set<String> usedNames = new HashSet<>();
         for (Object item : fields) {
-            if (item instanceof Map<?, ?> field) {
-                String name = mapFieldValue(field, "dataeaseName", "name");
-                columnNames.add(sanitizeIdentifier(name));
-                columnTypes.add(mapType(mapFieldValue(field, "deType", "type")));
-            } else {
-                try {
-                    var getterName = item.getClass().getMethod("getDataeaseName");
-                    var getterType = item.getClass().getMethod("getDeType");
-                    String name = String.valueOf(getterName.invoke(item));
-                    columnNames.add(sanitizeIdentifier(name));
-                    columnTypes.add(mapType(String.valueOf(getterType.invoke(item))));
-                } catch (ReflectiveOperationException ignored) {
-                    // skip unknown field type
-                }
-            }
-        }
-    }
-
-    public void dropTable(String schema, String tableName) {
-        platformHttp.materializeDropTable(schema, tableName);
-    }
-
-    private String sanitizeIdentifier(String name) {
-        String cleaned = StringUtils.defaultIfBlank(name, "col").replaceAll("[^a-zA-Z0-9_]", "_");
-        if (Character.isDigit(cleaned.charAt(0))) {
-            cleaned = "c_" + cleaned;
-        }
-        return cleaned;
-    }
-
-    private String mapType(String type) {
-        if (StringUtils.isBlank(type)) {
-            return "VARCHAR";
-        }
-        return switch (type.toLowerCase()) {
-            case "2", "3", "int", "integer", "long" -> "BIGINT";
-            case "4", "float", "double", "decimal", "numeric" -> "DOUBLE";
-            case "1", "date", "datetime", "timestamp" -> "TIMESTAMP";
-            default -> "VARCHAR";
-        };
-    }
-
-    /** 平台「编辑表结构」展示用类型（与表多多 Select 选项对齐） */
-    private String mapDisplayType(String type) {
-        if (StringUtils.isBlank(type) || "null".equalsIgnoreCase(type)) {
-            return "文本";
-        }
-        return switch (type.toLowerCase()) {
-            case "2", "3", "int", "integer", "long", "bigint" -> "整数";
-            case "4", "float", "double", "decimal", "numeric" -> "小数";
-            case "1", "date", "datetime", "timestamp", "time", "时间" -> "时间";
-            case "5", "bool", "boolean", "布尔值" -> "布尔值";
-            case "文本", "整数", "小数" -> type;
-            default -> "文本";
-        };
-    }
-
-    /**
-     * 仅建空表（绑定主题库）：不写入行，供保存策略快速登记；真正拉数交给立即同步 / cron。
-     */
-    public void ensureEmptyTable(String schema, String tableName, Map<String, Object> preview) {
-        List<String> columnNames = new ArrayList<>();
-        List<String> columnTypes = new ArrayList<>();
-        extractColumns(resolveDataBlock(preview), preview, columnNames, columnTypes);
-        if (columnNames.isEmpty()) {
-            throw new IllegalStateException("绑定失败：预览结果无字段");
-        }
-        platformHttp.materializeEnsureTable(schema, tableName, toColumnPayload(columnNames, columnTypes));
-    }
-
-    public List<Map<String, Object>> toFieldPayload(Map<String, Object> previewData) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        Map<String, Object> dataBlock = resolveDataBlock(previewData);
-        Object fieldsObj = dataBlock.get("fields");
-        if (fieldsObj == null) {
-            fieldsObj = previewData.get("allFields");
-        }
-        if (!(fieldsObj instanceof List<?> fields)) {
-            return result;
-        }
-        for (Object item : fields) {
-            String physicalName = null;
+            String sourceKey = null;
             String displayName = null;
+            String originName = null;
             String dataType = null;
             if (item instanceof Map<?, ?> field) {
-                physicalName = mapFieldValue(field, "dataeaseName", "name");
-                Object desc = field.get("name");
-                if (desc == null || StringUtils.isBlank(String.valueOf(desc))) {
-                    desc = field.get("originName");
-                }
-                displayName = desc == null ? null : String.valueOf(desc);
+                sourceKey = firstNonBlank(
+                        mapFieldValue(field, "dataeaseName"),
+                        mapFieldValue(field, "originName"),
+                        mapFieldValue(field, "name"));
+                displayName = firstNonBlank(mapFieldValue(field, "name"), mapFieldValue(field, "originName"));
+                originName = mapFieldValue(field, "originName");
                 dataType = mapFieldValue(field, "deType", "type");
             } else {
                 try {
@@ -327,32 +284,209 @@ public class DuckDbMaterializer {
                         // optional
                     }
                     Object deType = item.getClass().getMethod("getDeType").invoke(item);
-                    physicalName = deName != null ? String.valueOf(deName) : null;
-                    if (StringUtils.isBlank(physicalName) || "null".equalsIgnoreCase(physicalName)) {
-                        physicalName = name != null ? String.valueOf(name) : null;
-                    }
-                    displayName = name != null ? String.valueOf(name) : null;
-                    if (StringUtils.isBlank(displayName) || "null".equalsIgnoreCase(displayName)) {
-                        displayName = origin != null ? String.valueOf(origin) : physicalName;
-                    }
-                    dataType = deType != null ? String.valueOf(deType) : null;
+                    sourceKey = firstNonBlank(str(deName), str(origin), str(name));
+                    displayName = firstNonBlank(str(name), str(origin));
+                    originName = str(origin);
+                    dataType = str(deType);
                 } catch (ReflectiveOperationException ignored) {
                     continue;
                 }
             }
-            if (StringUtils.isBlank(physicalName) || "null".equalsIgnoreCase(physicalName)) {
+            if (StringUtils.isBlank(sourceKey)) {
                 continue;
             }
+            String physical = uniqueIdentifier(displayName, usedNames);
+            columns.add(new MaterializeColumn(sourceKey, physical, originName, mapType(dataType)));
+        }
+        return columns;
+    }
+
+    /**
+     * 解析 UPSERT 主键：支持新规则展示名，以及历史配置里的 dataeaseName / originName。
+     */
+    private List<String> resolvePkColumns(List<String> pkColumns, List<MaterializeColumn> columns) {
+        List<String> resolved = new ArrayList<>();
+        for (String raw : pkColumns) {
+            if (StringUtils.isBlank(raw)) {
+                continue;
+            }
+            String matched = null;
+            for (MaterializeColumn col : columns) {
+                if (raw.equals(col.physicalName)
+                        || raw.equals(col.sourceKey)
+                        || raw.equals(col.originName)
+                        || normalizeIdentifier(raw).equals(col.physicalName)) {
+                    matched = col.physicalName;
+                    break;
+                }
+            }
+            if (matched == null) {
+                matched = normalizeIdentifier(raw);
+            }
+            if (!resolved.contains(matched)) {
+                resolved.add(matched);
+            }
+        }
+        return resolved;
+    }
+
+    public void dropTable(String schema, String tableName) {
+        platformHttp.materializeDropTable(schema, tableName);
+    }
+
+    /**
+     * 对齐表多多：保留中文与常见标点；空白/非法字符→_；保留字加前缀；最长 63。
+     */
+    String normalizeIdentifier(String name) {
+        String stripped = StringUtils.defaultIfBlank(name, "col").trim();
+        if (StringUtils.isBlank(stripped) || "null".equalsIgnoreCase(stripped)) {
+            stripped = "col";
+        }
+        String normalized = stripped.replaceAll("\\s+", "_");
+        normalized = INVALID_IDENT_CHARS.matcher(normalized).replaceAll("_");
+        if (StringUtils.isBlank(normalized)) {
+            normalized = "col";
+        }
+        if (RESERVED_KEYWORDS.contains(normalized.toLowerCase(Locale.ROOT))) {
+            normalized = "field_" + normalized;
+        }
+        if (Character.isDigit(normalized.charAt(0))) {
+            normalized = "c_" + normalized;
+        }
+        if (normalized.length() > MAX_IDENT_LEN) {
+            normalized = normalized.substring(0, MAX_IDENT_LEN);
+        }
+        return normalized;
+    }
+
+    private String uniqueIdentifier(String raw, Set<String> used) {
+        String base = normalizeIdentifier(raw);
+        String candidate = base;
+        int i = 2;
+        while (used.contains(candidate)) {
+            String suffix = "_" + i++;
+            int keep = Math.max(1, MAX_IDENT_LEN - suffix.length());
+            candidate = base.substring(0, Math.min(base.length(), keep)) + suffix;
+        }
+        used.add(candidate);
+        return candidate;
+    }
+
+    /**
+     * DuckDB DDL 类型。对齐 DataEase deType：0文本 1时间 2整型 3浮点 4布尔。
+     * 也兼容平台下发的原始类型名（如 DECIMAL(15, 2)）。
+     */
+    private String mapType(String type) {
+        if (StringUtils.isBlank(type) || "null".equalsIgnoreCase(type)) {
+            return "VARCHAR";
+        }
+        String t = type.toLowerCase(Locale.ROOT);
+        return switch (t) {
+            case "2", "int", "integer", "long", "bigint" -> "BIGINT";
+            case "3", "float", "double", "decimal", "numeric" -> "DOUBLE";
+            case "4", "bool", "boolean", "bit" -> "BOOLEAN";
+            case "1", "date", "datetime", "timestamp", "time" -> "TIMESTAMP";
+            case "0", "char", "varchar", "text", "string" -> "VARCHAR";
+            default -> {
+                if (t.contains("decimal") || t.contains("numeric") || t.contains("double")
+                        || t.contains("float") || t.contains("money") || t.contains("real")) {
+                    yield "DOUBLE";
+                }
+                if (t.contains("int") || t.contains("bigint") || t.contains("serial")) {
+                    yield "BIGINT";
+                }
+                if (t.contains("timestamp") || t.contains("datetime") || t.contains("date")
+                        || t.contains("time")) {
+                    yield "TIMESTAMP";
+                }
+                if (t.contains("bool") || t.contains("bit")) {
+                    yield "BOOLEAN";
+                }
+                yield "VARCHAR";
+            }
+        };
+    }
+
+    /** 平台「编辑表结构」展示用类型（与表多多 Select / DataEase deType 对齐） */
+    private String mapDisplayType(String type) {
+        if (StringUtils.isBlank(type) || "null".equalsIgnoreCase(type)) {
+            return "文本";
+        }
+        if ("文本".equals(type) || "整数".equals(type) || "小数".equals(type)
+                || "时间".equals(type) || "布尔值".equals(type)) {
+            return type;
+        }
+        String t = type.toLowerCase(Locale.ROOT);
+        return switch (t) {
+            case "2", "int", "integer", "long", "bigint" -> "整数";
+            case "3", "float", "double", "decimal", "numeric" -> "小数";
+            case "1", "date", "datetime", "timestamp", "time" -> "时间";
+            case "4", "5", "bool", "boolean", "bit" -> "布尔值";
+            case "0", "char", "varchar", "text", "string" -> "文本";
+            default -> {
+                if (t.contains("decimal") || t.contains("numeric") || t.contains("double")
+                        || t.contains("float") || t.contains("money") || t.contains("real")) {
+                    yield "小数";
+                }
+                if (t.contains("int") || t.contains("bigint") || t.contains("serial")) {
+                    yield "整数";
+                }
+                if (t.contains("timestamp") || t.contains("datetime") || t.contains("date")
+                        || t.contains("time")) {
+                    yield "时间";
+                }
+                if (t.contains("bool") || t.contains("bit")) {
+                    yield "布尔值";
+                }
+                yield "文本";
+            }
+        };
+    }
+
+    /**
+     * 仅建空表（绑定主题库）：不写入行，供保存策略快速登记；真正拉数交给立即同步 / cron。
+     */
+    public void ensureEmptyTable(String schema, String tableName, Map<String, Object> preview) {
+        List<MaterializeColumn> columns = extractColumns(resolveDataBlock(preview), preview);
+        if (columns.isEmpty()) {
+            throw new IllegalStateException("绑定失败：预览结果无字段");
+        }
+        platformHttp.materializeEnsureTable(schema, tableName, toColumnPayload(columns));
+    }
+
+    public List<Map<String, Object>> toFieldPayload(Map<String, Object> previewData) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        List<MaterializeColumn> columns = extractColumns(resolveDataBlock(previewData), previewData);
+        Map<String, Object> dataBlock = resolveDataBlock(previewData);
+        Object fieldsObj = dataBlock.get("fields");
+        if (fieldsObj == null) {
+            fieldsObj = previewData.get("allFields");
+        }
+        List<?> fields = fieldsObj instanceof List<?> list ? list : List.of();
+        for (int i = 0; i < columns.size(); i++) {
+            MaterializeColumn col = columns.get(i);
+            String dataType = null;
+            String displayName = col.physicalName;
+            if (i < fields.size()) {
+                Object item = fields.get(i);
+                if (item instanceof Map<?, ?> field) {
+                    dataType = mapFieldValue(field, "deType", "type");
+                    displayName = firstNonBlank(mapFieldValue(field, "name"), mapFieldValue(field, "originName"), col.physicalName);
+                } else {
+                    try {
+                        Object name = item.getClass().getMethod("getName").invoke(item);
+                        Object deType = item.getClass().getMethod("getDeType").invoke(item);
+                        displayName = firstNonBlank(str(name), col.physicalName);
+                        dataType = str(deType);
+                    } catch (ReflectiveOperationException ignored) {
+                        // keep defaults
+                    }
+                }
+            }
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("name", sanitizeIdentifier(physicalName));
-            // 平台表结构展示用中文类型；勿直接传 deType 数字（会显示成「0」）
+            row.put("name", col.physicalName);
             row.put("data_type", mapDisplayType(dataType));
-            row.put(
-                    "description",
-                    StringUtils.isNotBlank(displayName) && !"null".equalsIgnoreCase(displayName)
-                            ? displayName
-                            : physicalName);
-            // 主题库「是否启用」复用 is_required，新登记字段默认启用
+            row.put("description", displayName);
             row.put("is_required", true);
             result.add(row);
         }
@@ -364,6 +498,30 @@ public class DuckDbMaterializer {
         if (value == null) {
             value = field.get(fallbackKey);
         }
-        return String.valueOf(value);
+        return value == null ? null : String.valueOf(value);
     }
+
+    private static String mapFieldValue(Map<?, ?> field, String key) {
+        Object value = field.get(key);
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String value : values) {
+            if (StringUtils.isNotBlank(value) && !"null".equalsIgnoreCase(value)) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static String str(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private record MaterializeColumn(
+            String sourceKey, String physicalName, String originName, String dataType) {}
 }
