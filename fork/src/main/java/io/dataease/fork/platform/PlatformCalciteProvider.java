@@ -63,6 +63,8 @@ public class PlatformCalciteProvider extends CalciteProvider {
     private final PlatformHttpClient platformHttp;
     /** alias → 已注册的 JDBC catalog(schema)，变化时强制重建连接池 */
     private final ConcurrentHashMap<String, String> registeredCatalogByAlias = new ConcurrentHashMap<>();
+    /** 跨源 schema 注册串行化，避免并发 remove/add 导致 prepare 时 Object 's_a_…' not found */
+    private final Object schemaRegisterLock = new Object();
     @Resource
     private EngineManage engineManage;
     @Resource
@@ -620,7 +622,22 @@ public class PlatformCalciteProvider extends CalciteProvider {
             }
             datasourceRequest.setQuery(query);
         }
-        return super.fetchResultField(datasourceRequest);
+        try {
+            return super.fetchResultField(datasourceRequest);
+        } catch (DEException ex) {
+            // 跨源冷注册/并发重建窗口：schema 刚被 remove 或尚未 add 完
+            if (datasourceRequest == null
+                    || !Boolean.TRUE.equals(datasourceRequest.getIsCross())
+                    || datasourceRequest.getDsList() == null
+                    || !isCalciteSchemaMissing(ex)) {
+                throw ex;
+            }
+            LogUtil.warn("Calcite schema missing during cross preview, re-register and retry once: "
+                    + ex.getMessage());
+            invalidateRegisteredAliases(datasourceRequest.getDsList());
+            ensureSchemasRegistered(datasourceRequest.getDsList());
+            return super.fetchResultField(datasourceRequest);
+        }
     }
 
     private boolean containsPlatformDuckdb(Map<Long, DatasourceSchemaDTO> dsMap) {
@@ -640,37 +657,75 @@ public class PlatformCalciteProvider extends CalciteProvider {
         if (dsMap == null || dsMap.isEmpty()) {
             return;
         }
-        for (DatasourceSchemaDTO ds : dsMap.values()) {
-            if (!platformBridge.isPlatformMappedDatasource(ds.getName(), ds.getConfiguration())) {
-                continue;
-            }
-            // 方案 A：duckdb 不挂 JDBC，由平台 HTTP 执行
-            if ("duckdb".equalsIgnoreCase(ds.getType())) {
-                continue;
-            }
-            try {
-                // 连接池查找写死 s_a_{dsId}；即使 SQL/config 用物理 schema，注册名也必须是 s_a_
-                String alias = String.format(SQLConstants.SCHEMA, ds.getId());
-                ds.setSchemaAlias(alias);
-                SchemaPlus root = getRootSchema();
-                String wantCatalog = StringUtils.defaultIfBlank(readSchemaFromConfiguration(ds.getConfiguration()), "public");
-                String registered = registeredCatalogByAlias.get(alias);
-                boolean missing = root.getSubSchema(alias) == null;
-                boolean catalogChanged = registered != null && !StringUtils.equals(registered, wantCatalog);
-                boolean untracked = !missing && registered == null;
-                if (missing || catalogChanged || untracked) {
-                    // 父类 buildSchema 走线程池且吞异常；catalog 变化时也须重建（金仓多 schema）
-                    LogUtil.info("Register platform schema for cross/preview: alias="
-                            + alias + ", dsId=" + ds.getId() + ", name=" + ds.getName()
-                            + ", catalog=" + wantCatalog
-                            + (catalogChanged ? " (catalog changed from " + registered + ")" : ""));
-                    registerPlatformSchemaSync(root, ds);
+        synchronized (schemaRegisterLock) {
+            for (DatasourceSchemaDTO ds : dsMap.values()) {
+                if (!platformBridge.isPlatformMappedDatasource(ds.getName(), ds.getConfiguration())) {
+                    continue;
                 }
-            } catch (DEException ex) {
-                throw ex;
-            } catch (Exception ex) {
-                LogUtil.error("Platform schema registration failed [" + ds.getName() + "]", ex);
-                DEException.throwException(Translator.get("i18n_check_datasource_connection") + ": " + ex.getMessage());
+                // 方案 A：duckdb 不挂 JDBC，由平台 HTTP 执行
+                if ("duckdb".equalsIgnoreCase(ds.getType())) {
+                    continue;
+                }
+                try {
+                    // 连接池查找写死 s_a_{dsId}；即使 SQL/config 用物理 schema，注册名也必须是 s_a_
+                    String alias = String.format(SQLConstants.SCHEMA, ds.getId());
+                    ds.setSchemaAlias(alias);
+                    SchemaPlus root = getRootSchema();
+                    String wantCatalog = StringUtils.defaultIfBlank(
+                            readSchemaFromConfiguration(ds.getConfiguration()), "public");
+                    String registered = registeredCatalogByAlias.get(alias);
+                    boolean missing = root.getSubSchema(alias) == null;
+                    boolean catalogChanged =
+                            registered != null && !StringUtils.equals(registered, wantCatalog);
+                    // root 已有但本地未跟踪：只认领，禁止 remove 重建（并发 preview 会踩 Object not found）
+                    if (!missing && registered == null) {
+                        registeredCatalogByAlias.put(alias, wantCatalog);
+                        continue;
+                    }
+                    if (missing || catalogChanged) {
+                        LogUtil.info("Register platform schema for cross/preview: alias="
+                                + alias + ", dsId=" + ds.getId() + ", name=" + ds.getName()
+                                + ", catalog=" + wantCatalog
+                                + (catalogChanged ? " (catalog changed from " + registered + ")" : ""));
+                        registerPlatformSchemaSync(root, ds);
+                    }
+                } catch (DEException ex) {
+                    throw ex;
+                } catch (Exception ex) {
+                    LogUtil.error("Platform schema registration failed [" + ds.getName() + "]", ex);
+                    DEException.throwException(
+                            Translator.get("i18n_check_datasource_connection") + ": " + ex.getMessage());
+                }
+            }
+        }
+    }
+
+    /**
+     * 仅识别「schema 本身缺失」：Object 's_a_123' not found
+     * 排除表不存在：Object 'xxx' not found within 's_a_123'（误重试只会拖慢、掩盖真错误）
+     */
+    private static boolean isCalciteSchemaMissing(DEException ex) {
+        String msg = ex != null ? ex.getMessage() : null;
+        if (StringUtils.isBlank(msg)) {
+            return false;
+        }
+        if (msg.contains(" within ")) {
+            return false;
+        }
+        return msg.matches("(?s).*Object\\s+'s_a_\\d+'\\s+not found.*");
+    }
+
+    private void invalidateRegisteredAliases(Map<Long, DatasourceSchemaDTO> dsMap) {
+        if (dsMap == null || dsMap.isEmpty()) {
+            return;
+        }
+        synchronized (schemaRegisterLock) {
+            for (DatasourceSchemaDTO ds : dsMap.values()) {
+                if (ds == null || ds.getId() == null) {
+                    continue;
+                }
+                String alias = String.format(SQLConstants.SCHEMA, ds.getId());
+                registeredCatalogByAlias.remove(alias);
             }
         }
     }

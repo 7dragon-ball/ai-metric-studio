@@ -68,6 +68,9 @@ public class DatasetSyncService {
         }
 
         Map<String, Object> previous = syncRepository.getSyncConfig(datasetId);
+        if (previous.get("id") == null) {
+            DEException.throwException("数据集不存在");
+        }
         List<String> previousKeys = DatasetSyncRepository.parseUpsertKeys(previous.get("sync_upsert_keys"));
         boolean keysChanged = MODE_UPSERT.equals(syncMode) && !Objects.equals(previousKeys, upsertKeys);
         boolean forceReplace = keysChanged || DatasetSyncRepository.isForceReplace(previous);

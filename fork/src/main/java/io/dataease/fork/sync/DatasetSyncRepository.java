@@ -3,6 +3,7 @@ package io.dataease.fork.sync;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.dataease.utils.JsonUtil;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.commons.lang3.StringUtils;
@@ -18,14 +19,36 @@ public class DatasetSyncRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    /**
+     * 读同步配置。数据集已删/不存在时返回空 Map（不抛 EmptyResultDataAccessException），
+     * 其它 JDBC 异常仍向上抛。返回值可变，供调用方 put 扩展字段。
+     */
     public Map<String, Object> getSyncConfig(Long datasetId) {
-        return jdbcTemplate.queryForMap(
+        return jdbcTemplate.query(
                 """
                 SELECT id, sync_enabled, sync_cron, sync_status, publish_table_name,
                        topic_set_ds_id, duckdb_schema, publish_status,
                        sync_mode, sync_upsert_keys, sync_force_replace
                 FROM core_dataset_group WHERE id = ?
                 """,
+                rs -> {
+                    if (!rs.next()) {
+                        return new HashMap<>();
+                    }
+                    Map<String, Object> cfg = new HashMap<>();
+                    cfg.put("id", rs.getObject("id"));
+                    cfg.put("sync_enabled", rs.getObject("sync_enabled"));
+                    cfg.put("sync_cron", rs.getString("sync_cron"));
+                    cfg.put("sync_status", rs.getString("sync_status"));
+                    cfg.put("publish_table_name", rs.getString("publish_table_name"));
+                    cfg.put("topic_set_ds_id", rs.getObject("topic_set_ds_id"));
+                    cfg.put("duckdb_schema", rs.getString("duckdb_schema"));
+                    cfg.put("publish_status", rs.getString("publish_status"));
+                    cfg.put("sync_mode", rs.getString("sync_mode"));
+                    cfg.put("sync_upsert_keys", rs.getString("sync_upsert_keys"));
+                    cfg.put("sync_force_replace", rs.getObject("sync_force_replace"));
+                    return cfg;
+                },
                 datasetId);
     }
 

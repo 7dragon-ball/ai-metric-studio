@@ -86,6 +86,8 @@ public class PlatformDatasetDataManage extends DatasetDataManage {
         if (datasetGroupInfoDTO != null) {
             platformDatasourceService.recoverErrorStatusesForUnion(datasetGroupInfoDTO.getUnion());
             platformDatasourceService.alignTypesFromExecBridgeForUnion(datasetGroupInfoDTO.getUnion());
+            platformDatasourceService.guardSingleSourceMode(
+                    datasetGroupInfoDTO.getIsCross(), datasetGroupInfoDTO.getUnion());
         }
         return super.previewDataWithLimit(datasetGroupInfoDTO, start, count, checkPermission, encode);
     }

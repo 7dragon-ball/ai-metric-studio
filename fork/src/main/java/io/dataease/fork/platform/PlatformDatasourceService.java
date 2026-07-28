@@ -285,6 +285,20 @@ public class PlatformDatasourceService {
         }
     }
 
+    /**
+     * 单源模式却关联了多个 fork 数据源时提前失败，避免按单库方言执行后甩出难懂的 SQL 语法错误。
+     */
+    public void guardSingleSourceMode(Boolean isCross, List<UnionDTO> unions) {
+        if (Boolean.TRUE.equals(isCross)) {
+            return;
+        }
+        Set<Long> ids = new HashSet<>();
+        collectDatasourceIds(unions, ids);
+        if (ids.size() > 1) {
+            DEException.throwException("当前为单源模式，但画布已关联多个数据源，请切换为「跨源」后再试");
+        }
+    }
+
     private CoreDatasource findByPlatformDsId(Long platformDsId) {
         List<CoreDatasource> all = coreDatasourceMapper.selectList(new QueryWrapper<>());
         for (CoreDatasource item : all) {
