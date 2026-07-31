@@ -88,6 +88,7 @@ public class DatasetGroupManage {
     private PluginManageApi pluginManage;
 
     private static final String leafType = "dataset";
+    private static final int MAX_TREE_DEPTH = 4;
 
     private Lock lock = new ReentrantLock();
 
@@ -172,6 +173,7 @@ public class DatasetGroupManage {
     @XpackInteract(value = "authResourceTree", before = false)
     public void innerSave(DatasetGroupInfoDTO datasetGroupInfoDTO) {
         checkName(datasetGroupInfoDTO);
+        validateCreateDepth(datasetGroupInfoDTO.getPid());
         CoreDatasetGroup coreDatasetGroup = BeanUtils.copyBean(new CoreDatasetGroup(), datasetGroupInfoDTO);
         coreDatasetGroupMapper.insert(coreDatasetGroup);
         coreOptRecentManage.saveOpt(coreDatasetGroup.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.NEW);
@@ -183,6 +185,7 @@ public class DatasetGroupManage {
         if (datasetGroupInfoDTO.getPid() != 0) {
             checkMove(datasetGroupInfoDTO);
         }
+        validateMoveDepth(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid());
         // save dataset/group
         long time = System.currentTimeMillis();
         CoreDatasetGroup coreDatasetGroup = new CoreDatasetGroup();
@@ -585,6 +588,44 @@ public class DatasetGroupManage {
             sqlVariableDetail.setDeType(FieldUtils.transType2DeType(sqlVariableDetail.getType().get(0).contains("DATETIME") ? "DATETIME" : sqlVariableDetail.getType().get(0)));
         });
         return list;
+    }
+
+    private void validateCreateDepth(Long pid) {
+        if (getDepth(pid) + 1 > MAX_TREE_DEPTH) {
+            DEException.throwException("分组层级最多4层");
+        }
+    }
+
+    private void validateMoveDepth(Long id, Long pid) {
+        if (getDepth(pid) + getSubtreeHeight(id) > MAX_TREE_DEPTH) {
+            DEException.throwException("分组层级最多4层");
+        }
+    }
+
+    private int getDepth(Long id) {
+        int depth = 0;
+        Long currentId = id;
+        while (currentId != null && currentId != 0) {
+            CoreDatasetGroup node = coreDatasetGroupMapper.selectById(currentId);
+            if (node == null) {
+                break;
+            }
+            depth++;
+            currentId = node.getPid();
+        }
+        return depth;
+    }
+
+    private int getSubtreeHeight(Long id) {
+        int height = 0;
+        List<Long> currentIds = Collections.singletonList(id);
+        while (CollectionUtils.isNotEmpty(currentIds)) {
+            height++;
+            QueryWrapper<CoreDatasetGroup> wrapper = new QueryWrapper<>();
+            wrapper.in("pid", currentIds);
+            currentIds = coreDatasetGroupMapper.selectList(wrapper).stream().map(CoreDatasetGroup::getId).toList();
+        }
+        return height;
     }
 
     public void checkMove(DatasetGroupInfoDTO datasetGroupInfoDTO) {
