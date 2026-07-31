@@ -14,7 +14,7 @@ import java.util.List;
 public interface CoreDataSetExtMapper {
 
     @Select("""
-            select id, name, node_type, pid from core_dataset_group
+            select id, name, node_type, pid, publish_status, topic_set_ds_id from core_dataset_group
             ${ew.customSqlSegment}
             """)
     List<DataSetNodePO> query(@Param("ew") QueryWrapper queryWrapper);
