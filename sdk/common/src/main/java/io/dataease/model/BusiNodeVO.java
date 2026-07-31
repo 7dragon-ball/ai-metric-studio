@@ -36,4 +36,8 @@ public class BusiNodeVO implements TreeResultModel<BusiNodeVO>, Serializable {
     private List<BusiNodeVO> children;
     @Schema(description = "独立权重")
     private Integer ext;
+    @Schema(description = "发布状态")
+    private String publishStatus;
+    @Schema(description = "主题集数据源 id")
+    private Long topicSetDsId;
 }

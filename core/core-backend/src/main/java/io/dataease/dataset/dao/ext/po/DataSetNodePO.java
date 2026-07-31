@@ -19,4 +19,6 @@ public class DataSetNodePO implements Serializable {
     private String name;
     private String nodeType;
     private Long pid;
+    private String publishStatus;
+    private Long topicSetDsId;
 }

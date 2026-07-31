@@ -22,4 +22,6 @@ public class DataSetNodeBO implements TreeBaseModel {
     private Integer weight = 3;
     private Long pid;
     private Integer extraFlag;
+    private String publishStatus;
+    private Long topicSetDsId;
 }
