@@ -107,11 +107,10 @@ public class PlatformHttpClient {
         } catch (org.springframework.web.client.RestClientResponseException ex) {
             String remoteMsg = extractPlatformMessage(ex.getResponseBodyAsString());
             throw new IllegalStateException(
-                    "Platform API HTTP " + ex.getStatusCode().value() + ": "
-                            + (remoteMsg != null ? remoteMsg : ex.getStatusText()),
+                    remoteMsg != null ? remoteMsg : ex.getStatusText(),
                     ex);
         } catch (org.springframework.web.client.RestClientException ex) {
-            throw new IllegalStateException("Platform API unreachable: " + ex.getMessage(), ex);
+            throw new IllegalStateException(ex.getMessage(), ex);
         }
     }
 
@@ -180,7 +179,7 @@ public class PlatformHttpClient {
         }
         String message = String.valueOf(
                 body.getOrDefault("message", body.getOrDefault("msg", "platform api failed")));
-        throw new IllegalStateException("Platform API error (code=" + code + "): " + message);
+        throw new IllegalStateException(message);
     }
 
     private URI buildUri(String path, Map<String, String> query) {
