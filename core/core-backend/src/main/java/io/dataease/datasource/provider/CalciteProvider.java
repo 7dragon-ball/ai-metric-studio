@@ -1921,7 +1921,7 @@ public class CalciteProvider extends Provider {
             throw e;
         } catch (Exception e) {
             LogUtil.error(e.getMessage(), e);
-            DEException.throwException(Translator.get("i18n_invalid_connection") + e.getMessage());
+            DEException.throwException(Translator.get("i18n_invalid_connection"));
         }
         return null;
     }

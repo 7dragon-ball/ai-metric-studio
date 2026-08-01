@@ -693,8 +693,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
                     throw ex;
                 } catch (Exception ex) {
                     LogUtil.error("Platform schema registration failed [" + ds.getName() + "]", ex);
-                    DEException.throwException(
-                            Translator.get("i18n_check_datasource_connection") + ": " + ex.getMessage());
+                    DEException.throwException(Translator.get("i18n_check_datasource_connection"));
                 }
             }
         }
@@ -734,7 +733,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
         try {
             return take().unwrap(CalciteConnection.class).getRootSchema();
         } catch (SQLException ex) {
-            DEException.throwException(Translator.get("i18n_check_datasource_connection") + ": " + ex.getMessage());
+            DEException.throwException(Translator.get("i18n_check_datasource_connection"));
             return null;
         }
     }
@@ -753,8 +752,7 @@ public class PlatformCalciteProvider extends CalciteProvider {
             }
             configuration.setUrlType("jdbcUrl");
             if (StringUtils.isBlank(configuration.getJdbcUrl())) {
-                DEException.throwException(Translator.get("i18n_check_datasource_connection")
-                        + ": empty jdbcUrl [" + ds.getName() + "]");
+                DEException.throwException(Translator.get("i18n_check_datasource_connection"));
             }
             configuration.convertJdbcUrl();
 
@@ -834,10 +832,13 @@ public class PlatformCalciteProvider extends CalciteProvider {
             LogUtil.error("Fail to create platform connection sync: " + ds.getName(), ex);
             String detail = ex.getMessage();
             if (detail != null && detail.contains("Cannot load JDBC driver class")) {
-                detail = detail + "（请将对应 JDBC jar 放到驱动目录，默认 /opt/ai-metric-studio/drivers，后重启）";
+                detail = "请将对应 JDBC jar 放到驱动目录，默认 /opt/ai-metric-studio/drivers，后重启";
+            } else {
+                detail = null;
             }
             DEException.throwException(Translator.get("i18n_check_datasource_connection")
-                    + ": " + ds.getName() + " - " + detail);
+                    + ": " + ds.getName()
+                    + (detail != null ? "（" + detail + "）" : ""));
         }
     }
 

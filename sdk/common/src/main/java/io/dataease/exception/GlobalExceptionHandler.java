@@ -40,6 +40,13 @@ public class GlobalExceptionHandler {
         return new ResultMessage(ResultCode.PARAM_IS_BLANK.code(), sanitizeUserMessage(message));
     }
 
+    @ExceptionHandler(Exception.class)
+    public ResultMessage exceptionHandler(Exception e) {
+        String message = e.getMessage();
+        LogUtil.error(message, e);
+        return new ResultMessage(ResultCode.PARAM_IS_BLANK.code(), sanitizeUserMessage(message));
+    }
+
     /** 对外提示中去掉上游产品名与历史路径，避免出现在前端 Toast / 异常弹窗。 */
     static String sanitizeUserMessage(String message) {
         if (StringUtils.isBlank(message)) {
