@@ -19,6 +19,13 @@ public interface CoreDataSetExtMapper {
             """)
     List<DataSetNodePO> query(@Param("ew") QueryWrapper queryWrapper);
 
+    @Select("""
+            select count(*) from core_dataset_group
+            where id = #{id}
+              and (publish_status = 'published' or topic_set_ds_id is not null)
+            """)
+    int countPublished(@Param("id") Long id);
+
     @Select("select id, name, node_type, create_by, create_time, update_by, last_update_time, is_cross from core_dataset_group where id = #{id}")
     DataSetBarVO queryBarInfo(@Param("id") Long id);
 }
