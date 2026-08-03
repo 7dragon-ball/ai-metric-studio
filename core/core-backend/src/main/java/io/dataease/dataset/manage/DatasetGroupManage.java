@@ -218,8 +218,23 @@ public class DatasetGroupManage {
         if (ObjectUtils.isEmpty(coreDatasetGroup)) {
             DEException.throwException("resource not exist");
         }
+        if (StringUtils.equalsIgnoreCase(coreDatasetGroup.getNodeType(), leafType)) {
+            if (isPublished(id)) {
+                DEException.throwException("已同步的数据集不可删除");
+            }
+        } else {
+            QueryWrapper<CoreDatasetGroup> wrapper = new QueryWrapper<>();
+            wrapper.eq("pid", id);
+            if (coreDatasetGroupMapper.selectCount(wrapper) > 0) {
+                DEException.throwException("分组不为空，不可删除");
+            }
+        }
         Objects.requireNonNull(CommonBeanFactory.getBean(this.getClass())).recursionDel(id);
         coreOptRecentManage.saveOpt(coreDatasetGroup.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.DELETE);
+    }
+
+    private boolean isPublished(Long id) {
+        return coreDataSetExtMapper.countPublished(id) > 0;
     }
 
     public void recursionDel(Long id) {
