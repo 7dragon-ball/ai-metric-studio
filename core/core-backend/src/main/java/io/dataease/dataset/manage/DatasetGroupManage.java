@@ -220,7 +220,7 @@ public class DatasetGroupManage {
         }
         if (StringUtils.equalsIgnoreCase(coreDatasetGroup.getNodeType(), leafType)) {
             if (isPublished(id)) {
-                DEException.throwException("已发布的数据集不可删除，请先撤回发布");
+                DEException.throwException("已同步的数据集不可删除");
             }
         } else {
             QueryWrapper<CoreDatasetGroup> wrapper = new QueryWrapper<>();
