@@ -173,7 +173,9 @@ public class DatasetGroupManage {
     @XpackInteract(value = "authResourceTree", before = false)
     public void innerSave(DatasetGroupInfoDTO datasetGroupInfoDTO) {
         checkName(datasetGroupInfoDTO);
-        validateCreateDepth(datasetGroupInfoDTO.getPid());
+        if (!StringUtils.equalsIgnoreCase(datasetGroupInfoDTO.getNodeType(), leafType)) {
+            validateCreateDepth(datasetGroupInfoDTO.getPid());
+        }
         CoreDatasetGroup coreDatasetGroup = BeanUtils.copyBean(new CoreDatasetGroup(), datasetGroupInfoDTO);
         coreDatasetGroupMapper.insert(coreDatasetGroup);
         coreOptRecentManage.saveOpt(coreDatasetGroup.getId(), OptConstants.OPT_RESOURCE_TYPE.DATASET, OptConstants.OPT_TYPE.NEW);
@@ -185,7 +187,9 @@ public class DatasetGroupManage {
         if (datasetGroupInfoDTO.getPid() != 0) {
             checkMove(datasetGroupInfoDTO);
         }
-        validateMoveDepth(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid());
+        if (!StringUtils.equalsIgnoreCase(datasetGroupInfoDTO.getNodeType(), leafType)) {
+            validateMoveDepth(datasetGroupInfoDTO.getId(), datasetGroupInfoDTO.getPid());
+        }
         // save dataset/group
         long time = System.currentTimeMillis();
         CoreDatasetGroup coreDatasetGroup = new CoreDatasetGroup();
