@@ -150,6 +150,9 @@ public class PermissionManage {
         List<DataSetRowPermissionsTreeDTO> datasetRowPermissions = new ArrayList<>();
         userId = userId != null ? userId : AuthUtils.getUser().getUserId();
 
+        if (getRowPermissionsApi() == null) {
+            return datasetRowPermissions;
+        }
         if (AuthUtils.isSysAdmin(userId)) {
             return datasetRowPermissions;
         }
