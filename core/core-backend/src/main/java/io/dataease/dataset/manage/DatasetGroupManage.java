@@ -319,11 +319,11 @@ public class DatasetGroupManage {
     }
 
     private DataSetNodeBO rootNode() {
-        return new DataSetNodeBO(0L, "root", false, 7, -1L, 0, null, null);
+        return new DataSetNodeBO(0L, "root", false, 7, -1L, 0, null, null, null, null);
     }
 
     private DataSetNodeBO convert(DataSetNodePO po) {
-        return new DataSetNodeBO(po.getId(), po.getName(), StringUtils.equals(po.getNodeType(), leafType), 9, po.getPid(), 0, po.getPublishStatus(), po.getTopicSetDsId());
+        return new DataSetNodeBO(po.getId(), po.getName(), StringUtils.equals(po.getNodeType(), leafType), 9, po.getPid(), 0, po.getPublishStatus(), po.getTopicSetDsId(), po.getSyncStatus(), po.getSyncError());
     }
 
     public void checkName(DatasetGroupInfoDTO dto) {

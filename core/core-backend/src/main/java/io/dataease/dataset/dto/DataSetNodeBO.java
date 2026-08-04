@@ -24,4 +24,6 @@ public class DataSetNodeBO implements TreeBaseModel {
     private Integer extraFlag;
     private String publishStatus;
     private Long topicSetDsId;
+    private String syncStatus;
+    private String syncError;
 }

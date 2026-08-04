@@ -40,4 +40,8 @@ public class BusiNodeVO implements TreeResultModel<BusiNodeVO>, Serializable {
     private String publishStatus;
     @Schema(description = "主题集数据源 id")
     private Long topicSetDsId;
+    @Schema(description = "同步状态")
+    private String syncStatus;
+    @Schema(description = "同步错误信息")
+    private String syncError;
 }
